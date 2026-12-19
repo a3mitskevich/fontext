@@ -39,7 +39,11 @@
       "types": "./dist/browser.d.ts",
       "default": "./dist/browser.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "default": "./dist/vite.js"
+    }
   },
   "scripts": {
     "test": "vitest run",
@@ -59,6 +63,7 @@
     "e2e:generate": "node e2e/generate.mjs",
     "e2e:build": "npm run build && npm run e2e:generate && vite build --config e2e/vite.config.ts",
     "e2e:serve": "vite preview --config e2e/vite.config.ts",
+    "test:e2e:vite": "npm run build && node e2e/run-vite.mjs",
     "test:e2e:chrome": "npm run e2e:build && playwright test --project=chrome",
     "test:e2e:firefox": "npm run e2e:build && playwright test --project=firefox",
     "test:e2e:safari": "npm run e2e:build && node e2e/run-safari.mjs",
@@ -92,5 +97,13 @@
   },
   "engines": {
     "node": ">=22.13.0"
+  },
+  "peerDependencies": {
+    "vite": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
   }
 }
