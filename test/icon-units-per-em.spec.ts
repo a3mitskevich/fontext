@@ -1,3 +1,4 @@
+import { requiredSfntTable } from "../src/font/sfnt";
 import { describe, it, expect } from "vitest";
 import type { IconOption } from "../src";
 import { createFont } from "../src/glyphs";
@@ -134,5 +135,43 @@ describe("icon engine units per em", () => {
     const [home] = output.shape("home");
     const [sourceHome] = source.shape("home");
     expect(output.advanceWidth(home.id)).toBe(source.advanceWidth(sourceHome.id) * 32);
+  });
+});
+
+describe("icon preserveMetrics", () => {
+  it.each(CASES)("keeps advances, hhea and OS/2 of %s", async (_, { font, option }) => {
+    const source = await createFont(font);
+    const result = await extract(font, { ...option, preserveMetrics: true });
+    const output = await createFont(result.woff2 as Buffer);
+    for (const { name } of result.meta) {
+      expect(output.advanceWidth(output.shape(name)[0].id)).toBe(
+        source.advanceWidth(source.shape(name)[0].id),
+      );
+    }
+    for (const [tag, start, end] of [
+      ["hhea", 4, 10],
+      ["OS/2", 68, 78],
+    ] as const) {
+      const field = (data: Buffer) => requiredSfntTable(data, tag).subarray(start, end);
+      expect(field(result.ttf as Buffer)).toEqual(field(font));
+    }
+    expect(result.svg?.toString()).toContain(`units-per-em="${source.unitsPerEm}"`);
+  });
+
+  it("rejects an invalid or inapplicable option", async () => {
+    await expect(
+      extract(cffFont, {
+        fontName: "a",
+        engine: "convert",
+        preserveMetrics: true,
+      } as unknown as IconOption),
+    ).rejects.toThrow("icon engine");
+    await expect(
+      extract(cffFont, {
+        fontName: "a",
+        ligatures: ["fi"],
+        preserveMetrics: 1 as unknown as boolean,
+      }),
+    ).rejects.toThrow("boolean");
   });
 });

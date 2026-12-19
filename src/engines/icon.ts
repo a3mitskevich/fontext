@@ -1,3 +1,4 @@
+import { copyLineMetrics, lineMetrics } from "./icon-metrics";
 import svg2ttf from "svg2ttf";
 import type { ExtractedResult, FontTransform, GlyphMeta, IconOption } from "../types";
 import type { Optimization } from "../optimization";
@@ -51,6 +52,7 @@ interface IconSettings {
   readonly optimization: Optimization;
   readonly safariFix?: boolean;
   readonly transform?: FontTransform;
+  readonly metricSource?: Uint8Array;
   readonly timestamp: number;
   /** The axes the source was instanced at, which `rename` names the style after. */
   readonly axes: InstanceAxes;
@@ -64,7 +66,7 @@ interface IconFonts {
 
 async function convertByFormats(
   svgFont: Buffer,
-  { optimization, safariFix = false, transform, timestamp, axes }: IconSettings,
+  { optimization, safariFix = false, transform, timestamp, axes, metricSource }: IconSettings,
 ): Promise<IconFonts> {
   const { formats } = optimization;
   const svg = formats.includes("svg") ? { svg: svgFont } : {};
@@ -73,7 +75,8 @@ async function convertByFormats(
   }
 
   const built = svg2ttf(svgFont.toString(), { ts: timestamp }).buffer;
-  const packed = await repack(built, optimization);
+  const repacked = await repack(built, optimization);
+  const packed = metricSource ? copyLineMetrics(metricSource, repacked) : repacked;
   // Names come from svg2ttf's font, its family the font name: nameIds may filter the repacked one
   const { rename } = optimization;
   const ttf = rename ? Buffer.from(renameFont(packed, built, rename, axes)) : packed;
@@ -119,13 +122,20 @@ export async function extractIcon(
   }
   assertGlyphsSelected(glyphsMeta, unicodeRanges);
 
-  const svgFont = buildSvgFont(fontName, glyphsMeta, font.unitsPerEm);
+  const metricSource = option.preserveMetrics ? source.content : undefined;
+  const svgFont = buildSvgFont(
+    fontName,
+    glyphsMeta,
+    font.unitsPerEm,
+    metricSource ? lineMetrics(metricSource) : undefined,
+  );
   const { fonts, ttf } = await convertByFormats(svgFont, {
     optimization,
     safariFix: option.safariFix,
     transform: option.transform,
     /* The source font's head.modified instead of the current time keeps the output
        byte-identical for identical input, so content-hashed asset names stay stable */
+    metricSource,
     timestamp: font.modified,
     axes: source.axes,
   });
