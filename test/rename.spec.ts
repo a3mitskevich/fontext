@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { cffNames, cffSubroutines } from "./cff-utils";
 import * as hb from "harfbuzzjs";
 import type { MinifyOption } from "../src";
 import { assertRenameOption } from "../src/engines/rename-option";
@@ -174,7 +175,12 @@ describe("rename option", () => {
       rename: { family: "Renamed", style: "Bold" },
     });
     expect(namesOf(renamed).names).toMatchObject({ 1: "Renamed", 2: "Bold" });
-    expect(requiredSfntTable(renamed, "CFF ")).toStrictEqual(requiredSfntTable(plain, "CFF "));
+    expect(cffNames(renamed)).toStrictEqual({
+      postScript: "Renamed-Bold",
+      full: "Renamed Bold",
+      family: "Renamed",
+    });
+    expect(cffSubroutines(renamed)).toStrictEqual(cffSubroutines(plain));
   });
 
   it("should rename the icon engine's font whose nameIds leave out the family", async () => {
