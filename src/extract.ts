@@ -40,6 +40,14 @@ export default async function extract(
   if ("target" in option) {
     throw new Error(TARGET_REMOVED);
   }
+  if ("preserveMetrics" in option && option.preserveMetrics !== undefined) {
+    if (typeof option.preserveMetrics !== "boolean") {
+      throw new TypeError("preserveMetrics must be a boolean");
+    }
+    if (engine !== "icon" && option.preserveMetrics) {
+      throw new Error("preserveMetrics is only available in the icon engine");
+    }
+  }
   if ("withWhitespace" in option) {
     throw new Error(WITH_WHITESPACE_REMOVED);
   }

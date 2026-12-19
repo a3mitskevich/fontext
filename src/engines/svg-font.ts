@@ -168,16 +168,28 @@ export function buildSvgFont(
   fontName: string,
   glyphs: readonly GlyphMeta[],
   unitsPerEm: number,
+  metrics?: { ascent: number; descent: number },
 ): Buffer {
   const parsed = glyphs.map((glyph) => parseGlyph(glyph));
-  const em = emOf(unitsPerEm, parsed);
+  // The source em as the box height gives scale 1 even with per-glyph vertical advances.
+  // ScaleGlyph still flips the SVG y axis back into font coordinates.
+  if (metrics) {
+    for (const glyph of parsed) {
+      glyph.box[1] = -unitsPerEm;
+      glyph.box[3] = unitsPerEm;
+    }
+    if (parsed.some((glyph) => extentPerEm(glyph) * unitsPerEm > MAX_COORDINATE)) {
+      throw new Error("preserveMetrics: glyph exceeds TrueType coordinate limits");
+    }
+  }
+  const em = metrics ? unitsPerEm : emOf(unitsPerEm, parsed);
   const scaled = parsed.map((glyph) => scaleGlyph(glyph, em));
   const family = escapeAttribute(fontName);
   const fontAdvance = scaled.reduce((widest, { advance }) => Math.max(widest, advance), 0);
   const lines = [
     '<svg xmlns="http://www.w3.org/2000/svg"><defs>',
     `<font id="${family}" horiz-adv-x="${fontAdvance}">`,
-    `<font-face font-family="${family}" units-per-em="${em}" ascent="${em}" descent="0"/>`,
+    `<font-face font-family="${family}" units-per-em="${em}" ascent="${metrics?.ascent ?? em}" descent="${metrics?.descent ?? 0}"/>`,
     '<missing-glyph horiz-adv-x="0"/>',
     ...scaled.flatMap((glyph) => glyphElements(glyph)),
     "</font></defs></svg>",
