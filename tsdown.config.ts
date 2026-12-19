@@ -10,7 +10,7 @@ const shared: UserConfig = {
 export default defineConfig([
   {
     ...shared,
-    entry: ["src/index.ts"],
+    entry: ["src/index.ts", "src/vite.ts"],
     dts: true,
     clean: true,
   },
