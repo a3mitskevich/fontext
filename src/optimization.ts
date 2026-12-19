@@ -1,3 +1,4 @@
+import { assertIndexedTables, INDEXED_TABLES } from "./engines/keep-tables";
 import { assertRenameOption } from "./engines/rename-option";
 import {
   type Axes,
@@ -112,10 +113,7 @@ export const REQUIRED_TABLES: readonly string[] = [
   "CFF2",
 ];
 
-/**
- * Tables keepTables brings back: gasp, which hinting: false drops, and tables HarfBuzz drops whose
- * data refers to no glyph id, so a copy from the source stays valid for the subset.
- */
+/** Independent tables can also be restored after subsetting. */
 export const KEEPABLE_TABLES: readonly string[] = ["gasp", "meta", "PCLT"];
 
 /** Options every engine reads the same way; an engine that has no such option leaves it out. */
@@ -185,10 +183,12 @@ function assertDroppable(tags: readonly string[]): void {
 }
 
 function assertKeepable(keepTables: readonly string[], dropTables: unknown): void {
-  const unkeepable = keepTables.filter((tag) => !KEEPABLE_TABLES.includes(paddedTag(tag)));
+  const unkeepable = keepTables.filter(
+    (tag) => !KEEPABLE_TABLES.includes(paddedTag(tag)) && !INDEXED_TABLES.includes(paddedTag(tag)),
+  );
   if (unkeepable.length > 0) {
     throw new Error(
-      `Invalid tag(s) in keepTables: ${quoted(unkeepable)}. keepTables brings back tables HarfBuzz drops whose data refers to no glyph id, and gasp: ${KEEPABLE_TABLES.join(", ")}. The other hinting tables follow the hinting option`,
+      `Invalid tag(s) in keepTables: ${quoted(unkeepable)}. Supported tags: ${KEEPABLE_TABLES.join(", ")}. Binary convert also supports SVG, morx, kerx, EBDT and EBLC`,
     );
   }
   const dropped = new Set(
@@ -243,10 +243,7 @@ function assertNameLanguages(nameLanguages: unknown): void {
   }
 }
 
-/**
- * Throws on optimization options of the wrong type or out of range. Every engine checks them,
- * also those it ignores, so a typo fails where it was made.
- */
+/** Check even the options an engine ignores, so typos fail where they were made. */
 export function assertOptimizationOptions(option: Readonly<Record<string, unknown>>): void {
   const {
     preset,
@@ -288,7 +285,12 @@ export function assertOptimizationOptions(option: Readonly<Record<string, unknow
   }
   if (keepTables !== undefined) {
     assertTags("keepTables", keepTables);
-    assertKeepable(keepTables as string[], dropTables);
+    const tags = keepTables as string[];
+    assertKeepable(tags, dropTables);
+    assertIndexedTables(
+      tags.map((tag) => paddedTag(tag)),
+      option,
+    );
   }
   assertRenameOption(rename, axes as Axes | undefined);
   if (transform !== undefined && typeof transform !== "function") {

@@ -237,7 +237,7 @@ describe("optimization option validation", () => {
     [
       "a table whose data refers to glyph ids",
       { keepTables: ["meta", "LTSH", "DSIG", "fpgm"] },
-      'Invalid tag(s) in keepTables: "LTSH", "DSIG", "fpgm". keepTables brings back tables HarfBuzz drops whose data refers to no glyph id, and gasp: gasp, meta, PCLT. The other hinting tables follow the hinting option',
+      'Invalid tag(s) in keepTables: "LTSH", "DSIG", "fpgm". Supported tags: gasp, meta, PCLT. Binary convert also supports SVG, morx, kerx, EBDT and EBLC',
     ],
     [
       "a table both kept and dropped",

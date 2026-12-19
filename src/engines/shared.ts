@@ -10,7 +10,7 @@ import type { Optimization } from "../optimization";
 import { layoutClosure } from "./closure";
 import { assertLigaturesKept } from "./ligature-check";
 import { hbSubset, type InstanceAxes, SubsetFlag, type SubsetInput } from "./hb-subset";
-import { keepSourceTables } from "./keep-tables";
+import { keepSourceTables, keepsGlyphIds } from "./keep-tables";
 import { restoreKerning } from "./kerning";
 import { renameFont } from "./rename";
 import { applyTransform } from "./transform";
@@ -188,8 +188,16 @@ export async function subsetToTtf(
   const output = subsetOutputOf(optimization, isPinnedInstance(source, axes));
   const subset = keepSourceTables(
     source,
-    await subsetSfnt(source, selection, output),
+    keepsGlyphIds(optimization.keepTables, source)
+      ? await hbSubset(source, {
+          ...output,
+          unicodes: "*",
+          glyphs: "*",
+          flags: (output.flags ?? 0) | SubsetFlag.RETAIN_GIDS,
+        })
+      : await subsetSfnt(source, selection, output),
     optimization.keepTables,
+    optimization.dropTables,
   );
   // HarfBuzz drops the legacy kern table; it is put back unless the options drop it
   const { font, warnings } = optimization.dropTables.includes("kern")
