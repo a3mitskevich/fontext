@@ -50,6 +50,13 @@ const ICON_CASES = [
     required: ["home", "star"],
   },
   {
+    id: "icon-preserved",
+    title: "Icon: preserve advances and line metrics without scaling vmtx glyphs",
+    source: "cff",
+    option: { ligatures: ["fi", "xy", "x", "y"], preserveMetrics: true },
+    required: ["fi", "xy", "x", "y"],
+  },
+  {
     id: "icon-cff",
     title: "Icon: CFF outlines with per-glyph vertical advances (vmtx)",
     source: "cff",
@@ -125,7 +132,12 @@ const SUBSET_CASES = [
     engine: "subset",
     source: "material",
     option: { ligatures: ["home", "search"] },
-    samples: [sample("home"), sample("search"), sample("home search")],
+    samples: [
+      sample("home"),
+      sample("search"),
+      sample("home search"),
+      sample("more", { expect: "mismatch" }),
+    ],
   },
   {
     id: "subset-variable-pinned",
@@ -205,7 +217,7 @@ const CONVERT_CASES = [
     title: "Convert: CFF font with the web-font preset, desubroutinized",
     engine: "convert",
     source: "cff",
-    option: { preset: "web-font" },
+    option: { preset: "web-font", rename: { family: "Renamed Test CFF", style: "Bold" } },
     samples: [sample("fi"), sample("xy"), sample("yzx"), sample("fixyz")],
   },
   {

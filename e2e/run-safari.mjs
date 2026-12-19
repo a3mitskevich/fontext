@@ -7,7 +7,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { preview } from "vite";
@@ -15,6 +15,7 @@ import { preview } from "vite";
 const MANIFEST = new URL("page/public/generated/manifest.json", import.meta.url);
 const VITE_CONFIG = new URL("vite.config.ts", import.meta.url);
 const BROWSER_ENTRY_CASE = "browser-entry";
+const DRIVER_PATH = "/usr/bin/safaridriver";
 const DRIVER_PORT = 4445;
 const DRIVER = `http://localhost:${DRIVER_PORT}`;
 const POLL_MS = 250;
@@ -40,11 +41,18 @@ async function webdriver(method, path, body) {
 }
 
 async function startDriver() {
-  const driver = spawn("/usr/bin/safaridriver", ["--port", String(DRIVER_PORT)], {
+  const driver = spawn(DRIVER_PATH, ["--port", String(DRIVER_PORT)], {
     stdio: "ignore",
+  });
+  let failure;
+  driver.once("error", (error) => {
+    failure = error;
   });
   const deadline = Date.now() + DRIVER_START_TIMEOUT_MS;
   while (Date.now() < deadline) {
+    if (failure) {
+      throw failure;
+    }
     try {
       await webdriver("GET", "/status");
       return driver;
@@ -98,18 +106,25 @@ function report(title, checks) {
   return failures.length;
 }
 
+if (!existsSync(DRIVER_PATH)) {
+  throw new Error(
+    `The Safari check requires macOS and ${DRIVER_PATH}. Playwright WebKit runs separately.`,
+  );
+}
 const manifest = JSON.parse(readFileSync(MANIFEST, "utf8"));
 const requested = process.argv.slice(2);
 const cases = [
   ...manifest.fontCases.map(({ id, title }) => ({ id, title })),
+  { id: "split-css", title: "Split fonts load by unicode-range" },
   { id: BROWSER_ENTRY_CASE, title: "Browser entry: fontext/browser gives what it gives in Node" },
 ].filter(({ id }) => requested.length === 0 || requested.includes(id));
 
 const server = await preview({ configFile: fileURLToPath(VITE_CONFIG), logLevel: "warn" });
 const [baseUrl] = server.resolvedUrls.local;
-const driver = await startDriver();
+let driver;
 let failed = 0;
 try {
+  driver = await startDriver();
   const { sessionId, version } = await createSession();
   console.log(`Safari ${version}, ${baseUrl}`);
   try {
@@ -124,7 +139,7 @@ try {
   console.error(error.message);
   failed = 1;
 } finally {
-  driver.kill();
+  driver?.kill();
   await server.close();
 }
 process.exitCode = failed > 0 ? 1 : 0;
