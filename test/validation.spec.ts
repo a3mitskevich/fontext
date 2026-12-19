@@ -5,6 +5,20 @@ import { extract, importFontext, textFont, ttfOriginalFont } from "./setup";
 type Arguments = Parameters<typeof extract>;
 
 describe("validation", () => {
+  it.each(["icon", "subset"] as const)(
+    "should reject a GSUB drop breaking a requested %s ligature",
+    async (engine) => {
+      await expect(
+        extract(ttfOriginalFont, {
+          fontName: "test",
+          engine,
+          ligatures: ["home"],
+          dropTables: ["GSUB"],
+        }),
+      ).rejects.toThrow("Cannot drop GSUB");
+    },
+  );
+
   // The extract wrapper of setup is async and turns a synchronous throw into a rejection
   it.each([
     [
@@ -17,6 +31,12 @@ describe("validation", () => {
       [ttfOriginalFont, { fontName: "", ligatures: ["home"] }],
       "fontName is required",
     ],
+    [
+      "the replaced target",
+      [ttfOriginalFont, { fontName: "test", ligatures: ["home"], target: "web" }],
+      "target was replaced by preset",
+    ],
+    ["an unknown engine", [ttfOriginalFont, { fontName: "test", engine: "bad" }], "Invalid engine"],
     [
       "the removed withWhitespace option",
       [ttfOriginalFont, { fontName: "test", ligatures: ["home"], withWhitespace: true }],
