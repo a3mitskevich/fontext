@@ -11,11 +11,11 @@
 
 Extract glyphs from fonts and generate optimized, minimal font files.
 
-Two engines for different use cases:
+Choose an engine for the job.
 
-- **Icon engine** — extract glyphs from ligature-based icon fonts (Material Icons, etc.)
-- **Subset engine** — subset any font by characters, unicode ranges or ligatures, preserving kerning and OpenType
-  features
+- **Icon** (default) builds a static font from selected outlines. Use it for icon names, raw characters and code points.
+- **Subset** keeps selected characters or ligatures in the source font, including OpenType layout and variable axes.
+- **Convert** re-encodes all mapped characters. It needs no glyph selection.
 
 ## Why Fontext?
 
@@ -26,9 +26,9 @@ both:
 - **Extract by raw unicode** — pass the actual unicode character and Fontext resolves the ligature automatically (icon
   engine)
 - **Subset by characters** — pass `"ABCabc0123"` to keep only those characters (subset engine)
-- **Subset by unicode range** — pass `U+0400-U+04FF` for Cyrillic block (both engines)
-- **Subset by ligature** — pass `"home"` to keep that icon of a ligature icon font with every OpenType table (subset
-  engine); only the requested ligatures form, not the others their letters could spell
+- **Subset by unicode range** — pass `U+0400-U+04FF` for Cyrillic (icon and subset)
+- **Subset by ligature** — pass `"home"` to keep that icon and its letters (subset engine). Selecting
+  ligatures alone avoids pulling in every other icon the letters can spell
 - **Multiple output formats** — SVG, TTF, WOFF, WOFF2, EOT
 - **Preserves font features** — subset engine keeps kerning, hinting, GSUB/GPOS via HarfBuzz; pairs of a legacy
   `kern` table are kept only for the glyphs that stay in the font, and `warnings` tells when some of it can't be kept
@@ -36,8 +36,7 @@ both:
 - **Reproducible output** — identical input produces byte-identical fonts, so content-hashed asset names stay stable
   between builds
 - **Presets** — `preset: "web-font"` or `"outline-render"` trims hinting, layout features and names for fonts browsers
-  rasterize or for runtimes that draw the outlines themselves; each table can be dropped or kept, and the report lists
-  the size of every table (see [Presets and optimization options](#presets-and-optimization-options))
+  rasterize or for runtimes that draw the outlines themselves. The report lists the size of every table (see [Presets and optimization options](#presets-and-optimization-options))
 - **Variable fonts** — pin or narrow axes such as `wght` and name the instance after its weight (see
   [Variable fonts](#variable-fonts))
 - **Coverage** — find the characters of a text a font lacks before subsetting it, and a warning when a subset misses
@@ -58,32 +57,48 @@ Requires Node.js 22.13 or later. The package is ESM only; CommonJS code can stil
 npx fontext -i material-icons.woff2 -n my-icons -l home,search,menu -f woff2,ttf -o ./fonts
 ```
 
-| Flag                                | Description                                                    |
-| ----------------------------------- | -------------------------------------------------------------- |
-| `-i, --input`                       | Path to the font file (required)                               |
-| `-n, --font-name`                   | Name for the output font (required)                            |
-| `-l, --ligatures`                   | Comma-separated ligature names                                 |
-| `-r, --raws`                        | Comma-separated raw unicode characters                         |
-| `-u, --unicode-ranges`              | Comma-separated unicode ranges (e.g. `U+E000-U+E100`)          |
-| `-f, --formats`                     | Output formats: `svg,ttf,woff,woff2,eot` (default: all)        |
-| `-o, --output`                      | Output directory (default: `.`)                                |
-| `--preset`                          | `web-font` or `outline-render`                                 |
-| `--no-hinting`                      | Drop TrueType hinting and `gasp` (`--hinting` keeps them)      |
-| `--layout-features`                 | `all`, `default` or tags: `liga,kern`                          |
-| `--name-ids`                        | Name ids to keep: `1,2,4`                                      |
-| `--name-languages`                  | Name record languages to keep: `all` or `0x409,0x419`          |
-| `--drop-tables`                     | Tables to drop: `MATH,DSIG`                                    |
-| `--keep-tables`                     | Tables to keep that would be dropped: `gasp,meta,PCLT`         |
-| `--glyph-names`                     | Keep glyph names in `post`                                     |
-| `--desubroutinize`                  | Inline CFF subroutines (`--no-desubroutinize` keeps them)      |
-| `--notdef-outline`                  | Keep the box of `.notdef` drawn for missing characters         |
-| `--ignore-controls`                 | Don't warn about control characters the font lacks             |
-| `--axes`                            | Pin or narrow variation axes: `wght=700,wdth=75:100,*=default` |
-| `--rename`                          | Name the font after its pinned weight (`Bold` for `wght=700`)  |
-| `--rename-family`, `--rename-style` | New family and style names                                     |
-| `--split scripts`                   | Also write a font per script: `<font-name>.<script>.<format>`  |
+| Flag                                | Description                                                      |
+| ----------------------------------- | ---------------------------------------------------------------- |
+| `-i, --input`                       | Path to the font file (required)                                 |
+| `-n, --font-name`                   | Name for the output font (required)                              |
+| `--engine`                          | `icon` (default), `subset` or `convert`                          |
+| `-c, --characters`                  | Characters to keep with `subset`                                 |
+| `--scan`                            | Find icons in a source glob, repeat for more patterns            |
+| `--preserve-metrics`                | Keep the original icon scale, advances and line metrics          |
+| `--css`, `--scss`                   | Write stylesheets, including icon classes for `icon`             |
+| `--types`                           | Write a declaration file exporting `IconName`                    |
+| `--sprite`, `--glyphs`              | Write an SVG sprite or a directory of individual SVGs            |
+| `--safari-fix`                      | Patch OS/2 and hhea vertical metrics                             |
+| `--dry-run`                         | Preview files and sizes without writing them                     |
+| `-s, --silent`, `-j, --json`        | Suppress output or print a JSON report                           |
+| `--watch`                           | Rebuild one job on font or matched source file edits             |
+| `--init`                            | Create `.fontextrc.json` interactively                           |
+| `-h, --help`, `-v, --version`       | Show the options or version                                      |
+| `-l, --ligatures`                   | Comma-separated ligature names                                   |
+| `-r, --raws`                        | Comma-separated raw unicode characters                           |
+| `-u, --unicode-ranges`              | Comma-separated unicode ranges (e.g. `U+E000-U+E100`)            |
+| `-f, --formats`                     | Defaults to `ttf,woff,woff2` for `subset` and all five otherwise |
+| `-o, --output`                      | Output directory (default: `.`)                                  |
+| `--preset`                          | `web-font` or `outline-render`                                   |
+| `--no-hinting`                      | Drop TrueType hinting and `gasp` (`--hinting` keeps them)        |
+| `--layout-features`                 | `all`, `default` or tags: `liga,kern`                            |
+| `--name-ids`                        | Name ids to keep: `1,2,4`                                        |
+| `--name-languages`                  | Name record languages to keep: `all` or `0x409,0x419`            |
+| `--drop-tables`                     | Tables to drop: `MATH,DSIG`                                      |
+| `--keep-tables`                     | `gasp,meta,PCLT` plus indexed tables in binary convert           |
+| `--glyph-names`                     | Keep glyph names in `post`                                       |
+| `--desubroutinize`                  | Inline CFF subroutines (`--no-desubroutinize` keeps them)        |
+| `--notdef-outline`                  | Keep the box of `.notdef` drawn for missing characters           |
+| `--ignore-controls`                 | Don't warn about control characters the font lacks               |
+| `--axes`                            | Pin axes or limit ranges in `subset` and `convert`               |
+| `--rename`                          | Name the font after its pinned weight (`Bold` for `wght=700`)    |
+| `--rename-family`, `--rename-style` | New family and style names                                       |
+| `--split scripts`                   | Also write a font per script: `<font-name>.<script>.<format>`    |
 
-`.fontextrc.json` and its batch entries take the same options as `preset`, `hinting`, `layoutFeatures`,
+Use `-f svg,ttf,woff,woff2,eot` to request all formats. A preset leaves the format selection alone.
+If you tried the draft `target` option, replace it with `preset` and pass `formats` separately.
+`.fontextrc.json` and its batch entries accept `preserveMetrics`, `ignoreControls`, `safariFix`, `dryRun`, `silent`,
+`scan`, `css`, `scss`, `types`, `sprite`, `glyphs`, `preset`, `hinting`, `layoutFeatures`,
 `nameIds`, `nameLanguages`, `dropTables`, `keepTables`, `glyphNames`, `desubroutinize`, `notdefOutline`, `axes`
 (`{ "wght": 700, "wdth": { "min": 75, "max": 100 } }`), `rename` (`true` or `{ "family", "style" }`) and `split`.
 The output lists the tables the font lost and the axes of a variable font; `--json` has the whole table and axes
@@ -110,6 +125,98 @@ const result = await extract(font, {
 fs.writeFileSync("my-icons.woff2", result.woff2);
 ```
 
+## Scanning and generated files
+
+```bash
+npx fontext -i icons.ttf -n ui -f woff2 -o public/fonts \
+  --scan 'src/**/*.{html,tsx}' --scan 'src/**/*.css' -l menu \
+  --css --scss --types --sprite --glyphs
+```
+
+Pass quoted globs relative to the working directory. The CLI watches the font and the files matched at
+startup with `--watch`. Keep generated files outside the scan. Use an array for `scan` in `.fontextrc.json`.
+
+```json
+{
+  "input": "icons.ttf",
+  "fontName": "ui",
+  "output": "public/fonts",
+  "formats": ["woff2"],
+  "scan": ["src/**/*.{html,tsx,css}"],
+  "ligatures": ["menu"],
+  "css": true,
+  "types": true
+}
+```
+
+The scanner checks whole quoted names, text nodes, lines and `icon-home` classes against the font.
+It also recognizes private-use characters, `U+E88A`, `\uE88A`, `\u{E88A}`, CSS `\e88a` and numeric HTML entities.
+It reads text without executing code. A literal in a comment can match. Add dynamic names explicitly with
+`ligatures`, `raws` or `unicodeRanges`. With no matches and no explicit selection the CLI reports an error.
+
+| Option   | File               | Contents                                                                           |
+| -------- | ------------------ | ---------------------------------------------------------------------------------- |
+| `css`    | `ui.css`           | `@font-face` rules for the binary fonts and `.icon-home::before` classes for icons |
+| `scss`   | `ui.scss`          | The same rules plus an `$icons` map for icon classes                               |
+| `types`  | `ui.d.ts`          | `export type IconName = "home" \| "menu"` for the names in `meta`                  |
+| `sprite` | `ui.sprite.svg`    | Symbols such as `<symbol id="icon-home">`                                          |
+| `glyphs` | `ui/icon-home.svg` | A standalone SVG per glyph, with the original path and view box                    |
+
+Names outside ASCII letters, digits, hyphens and underscores use hexadecimal code points, for example
+`icon-u-e88a`. Collisions get suffixes like `-2`, including case-only differences. The `svg` font format is
+separate. Styles require WOFF2, WOFF or TTF. The CLI includes additional file paths and byte sizes in
+`--json` under `assets`.
+
+```javascript
+import { extract, generateAssets, scanIcons } from "fontext";
+import { readFile, writeFile } from "node:fs/promises";
+
+const font = await readFile("icons.ttf");
+const selection = await scanIcons(font, [await readFile("index.html", "utf8")]);
+const result = await extract(font, { fontName: "ui", formats: ["woff2"], ...selection });
+const files = generateAssets(result, { fontName: "ui", css: true, types: true, sprite: true });
+await writeFile("ui.woff2", result.woff2);
+for (const [name, content] of Object.entries(files)) {
+  await writeFile(name, content);
+}
+```
+
+`generateAssets` returns relative filenames and strings. Create the subdirectory when using `glyphs`.
+Pass the same `fontName` and `engine` as the extraction. The default engine is `icon`.
+Use `url: (fileName, bytes) => ...` to replace each relative font URL.
+
+## Vite
+
+Use `fontext/vite` with Vite 8. The plugin accepts icon options and resolves `input` and `scan` from the Vite root.
+
+```javascript
+// vite.config.js
+import { defineConfig } from "vite";
+import fontext from "fontext/vite";
+
+export default defineConfig({
+  plugins: [
+    fontext({
+      input: "fonts/icons.ttf",
+      fontName: "ui",
+      scan: ["src/**/*.{html,tsx,vue}"],
+      ligatures: ["menu"],
+      preserveMetrics: true,
+    }),
+  ],
+});
+```
+
+```javascript
+// src/main.js
+import "virtual:fontext.css";
+```
+
+Use `<i class="icon-menu" aria-hidden="true"></i>` for a decorative icon. Production builds emit hashed
+font assets and resolve the CSS URLs against Vite's `base`. The dev server embeds the font and updates
+the stylesheet on font changes and edits, creation or removal of matching sources. The default format
+is WOFF2. To use several fonts, give each plugin a distinct `moduleId` ending in `.css` and import each one.
+
 ## API
 
 ### `extract(content, options): Promise<ExtractedResult>`
@@ -128,6 +235,7 @@ fs.writeFileSync("my-icons.woff2", result.woff2);
 | `raws`           | `string[]`       | `[]`                   | Raw unicode characters — Fontext will resolve their ligatures automatically                                                                                            |
 | `unicodeRanges`  | `string[]`       | `[]`                   | Unicode ranges to extract (e.g. `['U+E000-U+E100', 'U+F000']`)                                                                                                         |
 | `characters`     | `string`         | —                      | Characters to keep (e.g. `'ABCabc0123'`) — subset engine only                                                                                                          |
+| `preserveMetrics` | `boolean`       | `false`                | Keep source advances, em and line metrics in the icon engine |
 | `ignoreControls` | `boolean`        | `false`                | Leave control characters out of the `missing-characters` warning — subset engine only                                                                                  |
 | `engine`         | `Engine`         | `'icon'`               | `'icon'` for ligature fonts, `'subset'` for text fonts (preserves kerning), `'convert'` to change format only                                                          |
 | `formats`        | `Formats[]`      | all formats            | Output formats: `'svg'`, `'ttf'`, `'woff'`, `'woff2'`, `'eot'`; the subset engine defaults to TTF, WOFF and WOFF2                                                      |
@@ -138,7 +246,7 @@ fs.writeFileSync("my-icons.woff2", result.woff2);
 | `nameIds`        | `number[]`       | 0–6 (icon: 1, 2, 4, 6) | Name ids to keep                                                                                                                                                       |
 | `nameLanguages`  | `NameLanguages`  | `[0x409]`              | `'all'` or the language ids of the name records to keep — subset and convert engines                                                                                   |
 | `dropTables`     | `string[]`       | `[]`                   | Tags of tables to drop                                                                                                                                                 |
-| `keepTables`     | `string[]`       | `[]`                   | Tables to keep that would be dropped: `gasp`, `meta`, `PCLT` — subset and convert engines                                                                              |
+| `keepTables`     | `string[]`       | `[]`                   | `gasp`, `meta`, `PCLT` in subset and convert, also `SVG`, `morx`, `kerx`, `EBDT` and `EBLC` in unsplit binary convert                                                                              |
 | `glyphNames`     | `boolean`        | `false`                | Keep the glyph names (`post` format 2)                                                                                                                                 |
 | `desubroutinize` | `boolean`        | `false`                | Inline CFF subroutines — subset and convert engines                                                                                                                    |
 | `notdefOutline`  | `boolean`        | `false`                | Keep the TrueType outline of `.notdef`, the box drawn for missing characters — subset and convert engines                                                              |
@@ -147,7 +255,8 @@ fs.writeFileSync("my-icons.woff2", result.woff2);
 | `transform`      | `FontTransform`  | —                      | `(ttf: Uint8Array, context?: { script }) => Uint8Array \| Promise<Uint8Array>`, rewrites the final TTF before encoding                                                 |
 | `split`          | `Split`          | —                      | `'scripts'`: also a font per Unicode script in `chunks`, see [Splitting by script](#splitting-by-script) — subset and convert engines                                  |
 
-> At least one of `ligatures`, `raws`, `unicodeRanges`, or `characters` must be provided.
+> Choose `ligatures`, `raws` or `unicodeRanges` for icon, and `characters`, `ligatures` or `unicodeRanges`
+> for subset. Convert needs only `fontName` and `engine: "convert"`.
 
 ### Error Handling
 
@@ -157,6 +266,8 @@ fs.writeFileSync("my-icons.woff2", result.woff2);
 - Font data is not TTF, OTF, WOFF or WOFF2 — `"Unsupported font format: ..."`
 - Font is a collection (TTC, DFONT) — `"Font collections (TTC/DFONT) are not supported. Provide a single font file."`
 - Font tables are damaged, or the file is cut short so that a table needed to read glyphs runs past its end — `"Malformed GSUB table: ..."`, `"Malformed glyf table: ..."`, `"Malformed WOFF file: ..."` and similar, naming the table and offset
+- Unknown engine, the removed `target` option, or `preserveMetrics: true` outside `icon`
+- Dropping `GSUB` would break a requested ligature — `"Cannot drop GSUB: required for ligatures ..."`
 - Missing `fontName` — `"fontName is required"`
 - No glyph selection for the icon or subset engine —
   `"At least one of ligatures, raws, unicodeRanges, or characters must be provided"`
@@ -171,7 +282,7 @@ fs.writeFileSync("my-icons.woff2", result.woff2);
   not an integer from 0 to 65535, or a tag that is not 1–4 printable ASCII characters — `"Invalid preset: ..."`,
   `"Invalid name id(s): ..."`, `"Invalid tag(s) in dropTables: ..."` and similar; a `dropTables` tag of a table
   every font needs — `"Invalid tag(s) in dropTables: \"head\". The font needs these tables: ..."`; a `keepTables`
-  tag other than `gasp`, `meta` and `PCLT`, or one also in `dropTables` — `"Invalid tag(s) in keepTables: ..."`,
+  tag outside the supported set, or one also in `dropTables` — `"Invalid tag(s) in keepTables: ..."`,
   `"keepTables and dropTables both name: ..."`
 - `axes` that are not an object of numbers, `"default"` and `{ min, max }` — `"Invalid value for axis \"wght\": ..."`;
   `"*"` with anything but `"default"` — `"Invalid value for axes[\"*\"]: ..."`; a range in
@@ -251,12 +362,26 @@ other variation tables stay, often doubling the size); `"*": "default"` pins the
 
 ### Icon engine output
 
-The icon engine builds a new font from the extracted glyphs. Each glyph is scaled so that its vertical advance fills
+The icon engine builds a new font from the extracted glyphs. By default each glyph is scaled so that its vertical advance fills
 the em, which is the source font's units per em: a glyph as tall as the em keeps its coordinates. An em below 512
 units is multiplied up to at least 512, since outlines are rounded to whole units, and an em at which a very wide glyph
 would overflow TrueType coordinates is lowered. Ligatures are `liga` ligatures under the `DFLT` and `latn` scripts. The
 font keeps only the family, subfamily, full and PostScript names (Windows, English) and has no glyph names in its
 `post` table unless `glyphNames` is set: `meta` gives the name of each glyph.
+
+Normalization can change the icon's size and baseline. For example, at 48 px the `archive` icon in
+[Material Symbols Outlined from #108](https://github.com/a3mitskevich/fontext/issues/108) advances 48 px
+in the source and 40 px after normalization. `preserveMetrics: true` keeps the source em, horizontal
+advances, outline coordinates and line metrics of the selected instance. The result is still static,
+with outlines rounded to the TrueType grid. `safariFix` and `transform` run afterwards and can change those metrics.
+
+```bash
+npx fontext -i symbols.woff2 -n static-icon -l archive --preserve-metrics -f woff2
+npx fontext -i symbols.woff2 -n variable --engine subset -l archive -f woff2
+npx fontext -i symbols.woff2 -n bold --engine subset -l archive --axes 'wght=700,*=default' -f woff2
+```
+
+Use `subset` to keep source layout and variable axes. The last command pins the weight and all remaining axes.
 
 ### Presets and optimization options
 
@@ -311,8 +436,12 @@ and the layout tables that shape text, `GSUB`, `GPOS` and `GDEF`.
 
 - **Tables HarfBuzz drops**: `DSIG` (a signature can't match a changed font), `JSTF`, `LTSH`, `PCLT`, `kern` (fontext
   puts its pairs back) and tables it doesn't know, such as `meta`. `keepTables` copies `meta` and `PCLT` from the
-  source, whose data refers to no glyph id, and keeps `gasp` without hinting. Other tables HarfBuzz drops refer to
-  glyph ids it can't renumber, so they are rejected.
+  source, whose data refers to no glyph id, and keeps `gasp` without hinting. For unsplit binary `convert` you can also
+  request `SVG`, `morx`, `kerx`, `EBDT` or `EBLC`. When present these tables require keeping **every** glyph
+  at its original index, including unmapped glyphs. This can increase file size. `morx` brings along `feat`
+  and `kerx` brings along `ankr` when present. Bitmap data needs both `EBDT` and `EBLC`. Dropping a required
+  companion, splitting, setting axes or using `transform` is rejected. Request at least one binary format.
+  The SVG font format and the OpenType `SVG` table are independent.
 
 Tags of `layoutFeatures`, `dropTables` and `keepTables` are 1–4 printable ASCII characters; shorter ones are padded
 with spaces, so `"cvt"` is the `cvt ` table. `dropTables` rejects the tables every font needs — those browsers require
@@ -320,11 +449,11 @@ with spaces, so `"cvt"` is the `cvt ` table. `dropTables` rejects the tables eve
 `CFF2`). Dropping `kern` also keeps the subset and convert engines from putting the legacy kern pairs back.
 `report.tables` shows what each option left: the size of every table and what was dropped.
 
-Per engine: the subset and convert engines take every option. The icon engine takes `preset`, `nameIds`,
+The subset and convert engines support the optimization options with the table restrictions above. The icon engine takes `preset`, `nameIds`,
 `dropTables`, `glyphNames`, `axes`, `rename` and `transform`; its font comes from SVG outlines, so it has no hinting,
 one `liga` feature that forms the icons and English names only: `hinting`, `layoutFeatures`, `nameLanguages`,
 `keepTables`, `desubroutinize` and `notdefOutline` are checked but ignored. The `svg` format is not affected by any of these options
-except `axes`.
+except `axes`. In the icon engine `preserveMetrics` also affects the SVG font.
 
 `transform` receives the final font once (and once more per chunk with `split`) — after the legacy `kern` table is
 restored, the font renamed and the Safari fix applied, before encoding — and what it returns is encoded into every
@@ -347,8 +476,8 @@ fs.writeFileSync("roboto-3d.ttf", result.ttf);
 
 ### Variable fonts
 
-`axes` instances a variable font before anything else, in every engine: a value pins an axis, `{ min, max }` narrows
-it, in the units of the axis (`wght` 100–900, `wdth` in percent). A pinned axis leaves `fvar`, `gvar` and the other
+`axes` selects a variable font instance before extraction. A value pins an axis in every engine.
+In subset and convert `{ min, max }` narrows it, in the units of the axis (`wght` 100–900, `wdth` in percent). A pinned axis leaves `fvar`, `gvar` and the other
 variation tables; a font with every axis pinned is static and loses `STAT` too, with the axis and style names only it
 used (100–240 bytes on Inter, Roboto, Montserrat, Rubik, Oswald and Roboto Slab): it describes axes the font no longer
 has. While an axis stays variable, `STAT` stays. The outlines, advances, shaping, legacy kern pairs, `meta`
@@ -395,7 +524,9 @@ Bold instance is still called Regular. `rename` rewrites them:
   which would keep the old family. A narrowed `wght` has no single weight to name the style after: set
   `rename.style`. The bold, italic and regular bits of `OS/2` `fsSelection` and `head`
   `macStyle` match the style.
-- Names inside CFF outlines stay: browsers and HarfBuzz read the `name` table, some PDF tools read CFF's own names.
+- For CFF1, `rename` also updates the PostScript name in the Name INDEX and the Top DICT `FullName`
+  and `FamilyName`. This keeps tools that read internal CFF names in sync with the `name` table.
+  TrueType and CFF2 need only the OpenType names.
 
 ### Characters a font lacks
 
@@ -447,13 +578,19 @@ type FontChunk = Partial<Record<Formats, Buffer>> & {
   Safari fix.
   Kern pairs across two scripts stay only in the unsplit font. `transform` runs for the unsplit font as before, then
   once per chunk with `{ script }` as its second argument.
+- A Latin chunk of an icon font can be large. Keeping letters through `characters` or `unicodeRanges`
+  also keeps glyphs reached through layout features such as `rlig`. Use `ligatures` alone for selected icons.
+  Check each chunk's `legacy-kern` warnings for pairs with unmapped glyphs.
 - Scripts follow the Unicode version of the Node.js runtime (`\p{Script=…}`); the list covers Unicode 17.
 
 The CLI writes the chunks next to the unsplit font as `<font-name>.<script>.<format>`, and `--json` lists each with
 its script, `unicodeRange`, counts and files.
 
 ```javascript
-const { chunks } = await extract(font, {
+import { extract, generateAssets } from "fontext";
+import fs from "node:fs";
+
+const result = await extract(font, {
   fontName: "noto",
   engine: "subset",
   unicodeRanges: ["U+0000-00FF", "U+0370-03FF", "U+0400-04FF"],
@@ -461,19 +598,17 @@ const { chunks } = await extract(font, {
   split: "scripts",
 });
 
-const css = chunks.map(({ script, unicodeRange, woff2 }) => {
+for (const { script, woff2 } of result.chunks) {
   fs.writeFileSync(`noto.${script}.woff2`, woff2);
-  return `@font-face {
-  font-family: "Noto";
-  src: url("noto.${script}.woff2") format("woff2");
-  unicode-range: ${unicodeRange};
-}`;
-});
-fs.writeFileSync("noto.css", css.join("\n"));
+}
+const files = generateAssets(result, { fontName: "noto", engine: "subset", css: true });
+fs.writeFileSync("noto.css", files["noto.css"]);
 ```
 
+The generated CSS points only to the chunks and uses their `unicodeRange` values.
+
 In Rive, the chunks of `preset: 'outline-render', formats: ['ttf']` are fallback fonts, looked up by the missing code
-point:
+point. Use the Latin TTF as the primary font asset and register fallbacks before rendering.
 
 ```javascript
 import { RiveFont, decodeFont } from "@rive-app/webgl2";
@@ -491,6 +626,10 @@ RiveFont.setFallbackFontCallback((codePoint) =>
   fallbacks.filter(({ codePoints }) => codePoints.has(codePoint)).map(({ font }) => font),
 );
 ```
+
+After cleaning up the last Rive instance using these fonts, call `RiveFont.setFallbackFontCallback(null)`
+and `font.unref()` on each decoded fallback. The [runtime test](e2e/run-rive.mjs) compares the actual
+frames with and without fallback, including the missing-glyph outline.
 
 ## Supported Input Formats
 
@@ -524,7 +663,7 @@ const missing = await findMissingCodePoints(data, "home"); // [] — Material Ic
 `Font.axes` lists the variation axes of a variable font: `{ tag, min, default, max }`.
 
 `findMetaByLigatures()` returns the glyphs the text is laid out to: a text that forms no ligature gives the glyphs of
-its letters. `extract()` rejects such ligatures instead.
+its letters. The icon engine rejects such names. The subset engine keeps the letters.
 
 HarfBuzz runs as WebAssembly (`harfbuzz.wasm`, about 430 KB, 180 KB gzipped). It is loaded on the first
 `createFont()` call from a URL relative to the module (`new URL(..., import.meta.url)`), and the module uses top-level
@@ -537,9 +676,17 @@ await, so the bundler has to keep both:
 
 ## Development
 
-`npm test` runs the Vitest suite. The browser checks render the output of every engine and format and compare it
-with the source font pixel by pixel, one browser per script:
+The runtime supports Node 22.13 and later. The build tools in the lockfile need Node 22.18+ on the
+22.x line, 24.11+ on 24.x, or 26+. Run `npm ci`, then `npm run build` before `npm test` and
+`npm run test:dist`. The browser tests compare rendered output with the source or a reference
+and check which script chunks CSS loads.
 
+- `npm run test:e2e:browsers` runs Playwright Chromium, Firefox and WebKit. Install them first with
+  `npx playwright install chromium firefox webkit`. Real Safari has a separate check.
+- `npm run test:e2e:vite` checks hot updates in Chromium on source and font changes.
+- `npm run test:e2e:rive` checks WebGL2 rendering in Chromium with the installed Rive runtime and WASM.
+  It fetches a pinned test scene from rive-app/rive-wasm and verifies its SHA-256. Set `RIVE_SCENE` to a
+  local copy for offline runs. Both Chromium scripts accept `CHROMIUM_PATH`.
 - `npm run test:e2e:safari` — the installed Safari, through `safaridriver`. Once per Mac: Safari > Settings >
   Advanced > "Show features for web developers", then Settings > Developer > "Allow remote automation".
 - `npm run test:e2e:chrome` — the installed Google Chrome, through Playwright.
