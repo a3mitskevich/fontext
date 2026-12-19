@@ -10,7 +10,7 @@ const FONT = path.resolve(import.meta.dirname, "../assets/font.ttf");
 const runCli = (args: string[], cwd?: string) =>
   spawnSync("node", [CLI, ...args], { encoding: "utf8", timeout: 10_000, cwd });
 
-describe("CLI without withWhitespace", () => {
+describe("removed CLI options", () => {
   let tmpDir: string;
 
   beforeAll(() => {
@@ -21,7 +21,7 @@ describe("CLI without withWhitespace", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it.each(["--with-whitespace", "-w"])("should reject the removed %s flag", (flag) => {
+  it.each(["--with-whitespace", "-w", "--target"])("should reject the removed %s flag", (flag) => {
     const { stderr, status } = runCli(["-i", FONT, "-n", "test", "-l", "home", flag]);
 
     expect(status).toBe(1);
@@ -30,6 +30,19 @@ describe("CLI without withWhitespace", () => {
 
   it("should not list the removed whitespace option in --help", () => {
     expect(runCli(["--help"]).stdout).not.toMatch(/whitespace/iu);
+  });
+
+  it("rejects target in a batch entry before writing any fonts", () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, "cfg-"));
+    const first = { input: FONT, fontName: "icons", ligatures: ["home"] };
+    fs.writeFileSync(
+      path.join(dir, ".fontextrc.json"),
+      JSON.stringify({ batch: [first, { ...first, target: "web" }] }),
+    );
+    const { status, stderr } = runCli([], dir);
+    expect(status).toBe(1);
+    expect(stderr).toContain("target was replaced by preset");
+    expect(fs.readdirSync(dir)).toStrictEqual([".fontextrc.json"]);
   });
 
   it.each([

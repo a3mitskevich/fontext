@@ -94,7 +94,7 @@
       }
     },
     {
-      "files": ["src/cli.ts", "test/**", "scripts/**"],
+      "files": ["src/cli.ts", "src/cli-*.ts", "test/**", "scripts/**"],
       "rules": {
         "node/no-sync": "off"
       }
