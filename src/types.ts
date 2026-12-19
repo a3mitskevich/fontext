@@ -223,8 +223,9 @@ interface SourceLayoutOption {
    */
   nameLanguages?: NameLanguages;
   /**
-   * Tables to keep that HarfBuzz or `hinting: false` would drop: gasp, meta and PCLT. Other
-   * tables HarfBuzz drops refer to glyph ids it can't renumber; legacy kern is restored anyway.
+   * Tables to keep that HarfBuzz or `hinting: false` would drop: gasp, meta and PCLT.
+   * Unsplit binary convert without axes or transform can also keep SVG, morx, kerx and EBDT/EBLC.
+   * Keeping those tables retains every glyph at its original index.
    */
   keepTables?: string[];
   /**
