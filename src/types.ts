@@ -255,6 +255,8 @@ interface SplitOption {
 
 export interface IconOption extends BaseOption {
   engine?: "icon";
+  /** Keep the source em, advances, baseline and line metrics instead of normalizing each glyph. */
+  preserveMetrics?: boolean;
   ligatures?: string[];
   raws?: string[];
   unicodeRanges?: string[];
