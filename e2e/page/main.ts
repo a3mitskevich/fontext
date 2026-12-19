@@ -31,10 +31,45 @@ function record(id: string, title: string, subtitle: string, checks: Check[]): v
   renderSummary(summary, all.length, all.filter((check) => !check.passed).length, true);
 }
 
+async function checkRanges(): Promise<Check[]> {
+  const style = document.createElement("link");
+  style.rel = "stylesheet";
+  style.href = "generated/Scripts.css";
+  await new Promise<void>((resolve, reject) => {
+    style.addEventListener("load", () => resolve(), { once: true });
+    style.addEventListener("error", () => reject(new Error("Cannot load split stylesheet")), {
+      once: true,
+    });
+    document.head.append(style);
+  });
+  const checks: Check[] = [];
+  const loaded = new Set<FontFace>();
+  const samples = ["1", "\u0301", "A", "Ω", "Д"];
+  const expected = [1, 1, 1, 2, 3];
+  for (const [index, text] of samples.entries()) {
+    const faces = await document.fonts.load('48px "Scripts"', text);
+    for (const face of faces) {
+      loaded.add(face);
+    }
+    const count = [...document.fonts].filter(
+      (face) => face.status === "loaded" && face.family.includes("Scripts"),
+    ).length;
+    checks.push({
+      name: `Load U+${text.codePointAt(0)?.toString(16)}`,
+      detail: `${faces.length} faces matched, ${count} loaded, expected ${expected[index]}`,
+      passed: faces.length === 1 && count === expected[index] && loaded.size === count,
+    });
+  }
+  return checks;
+}
+
 async function run(): Promise<void> {
   const manifest = (await fetchJson("generated/manifest.json")) as Manifest;
   for (const fontCase of manifest.fontCases.filter(({ id }) => isRequested(id))) {
     record(fontCase.id, fontCase.title, fontCase.option, await runFontCase(fontCase));
+  }
+  if (isRequested("split-css")) {
+    record("split-css", "Split fonts", "Generated CSS and unicode-range", await checkRanges());
   }
   if (isRequested(BROWSER_ENTRY_CASE)) {
     const subtitle = "fontext/browser in this browser against the same calls in Node";

@@ -63,7 +63,9 @@
     "e2e:generate": "node e2e/generate.mjs",
     "e2e:build": "npm run build && npm run e2e:generate && vite build --config e2e/vite.config.ts",
     "e2e:serve": "vite preview --config e2e/vite.config.ts",
+    "test:e2e:rive": "npm run build && node e2e/run-rive.mjs",
     "test:e2e:vite": "npm run build && node e2e/run-vite.mjs",
+    "test:e2e:browsers": "npm run e2e:build && playwright test --project=chromium --project=firefox --project=webkit",
     "test:e2e:chrome": "npm run e2e:build && playwright test --project=chrome",
     "test:e2e:firefox": "npm run e2e:build && playwright test --project=firefox",
     "test:e2e:safari": "npm run e2e:build && node e2e/run-safari.mjs",
@@ -72,6 +74,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
     "@playwright/test": "^1.63.0",
+    "@rive-app/webgl2": "2.61.0",
     "@tsconfig/node22": "^22.0.6",
     "@types/node": "^25.9.8",
     "@types/svg2ttf": "^5.0.3",

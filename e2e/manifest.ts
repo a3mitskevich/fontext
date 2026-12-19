@@ -46,6 +46,7 @@ export interface FontCase {
   /** Glyphs of the SVG font: single characters or ligature texts. */
   svgSamples: Sample[];
   metrics?: Metrics;
+  compareMetrics?: boolean;
 }
 
 export type CallResult = { value: unknown } | { error: string };

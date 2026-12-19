@@ -172,6 +172,16 @@ async function formatChecks(
   }
   return [
     pass(`${label} loads`),
+    ...(fontCase.compareMetrics
+      ? (["fontBoundingBoxAscent", "fontBoundingBoxDescent"] as const).map((key) => {
+          const text = fontCase.samples[0].text;
+          return advanceCheck(
+            `${label} ${key}`,
+            measure(family, FONT_SIZE, text)[key],
+            measure(reference, FONT_SIZE, text)[key],
+          );
+        })
+      : []),
     ...fontCase.samples.flatMap((sample) => sampleChecks(label, family, reference, sample)),
     ...(fontCase.metrics
       ? metricsChecks(label, family, fontCase.samples[0].text, fontCase.metrics)

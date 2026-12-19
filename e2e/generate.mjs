@@ -7,7 +7,7 @@
 
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import ttf2woff from "ttf2woff";
-import extract from "../dist/index.js";
+import extract, { generateAssets } from "../dist/index.js";
 import {
   createFont,
   findLigaturesByRaws,
@@ -130,19 +130,21 @@ async function buildFontCase(definition) {
   const result = await extract(source.bytes, option);
 
   const isIcon = engine === "icon";
-  const samples = isIcon
-    ? [...scaledSamples(result.meta, source), ...(definition.controls ?? [])]
-    : definition.samples;
+  const iconSamples = isIcon
+    ? scaledSamples(result.meta, source).map((item) =>
+        option.preserveMetrics ? sample(item.text) : item,
+      )
+    : [];
+  const samples = isIcon ? [...iconSamples, ...(definition.controls ?? [])] : definition.samples;
   assertCovered(definition.id, samples, definition.required ?? []);
-  const svgSamples = isIcon
-    ? scaledSamples(result.meta, source)
-    : characterSamples(result.meta, samples, source);
+  const svgSamples = isIcon ? iconSamples : characterSamples(result.meta, samples, source);
 
   return {
     id: definition.id,
     title: definition.title,
     engine,
     option: JSON.stringify({ input: definition.source, ...option }),
+    compareMetrics: Boolean(option.preserveMetrics),
     reference: referenceOf(definition, source),
     outputs: writeOutputs(definition.id, result),
     samples,
@@ -197,6 +199,19 @@ mkdirSync(new URL("reference/", OUTPUT), { recursive: true });
 for (const { file } of Object.values(SOURCES)) {
   copyFileSync(new URL(file, ASSETS), new URL(`reference/${file}`, OUTPUT));
 }
+
+const split = await extract(asset("font-scripts.ttf"), {
+  fontName: "Scripts",
+  engine: "subset",
+  split: "scripts",
+  characters: "AVΩД01 \u0301",
+  formats: ["woff2"],
+});
+for (const chunk of split.chunks) {
+  writeFileSync(new URL(`Scripts.${chunk.script}.woff2`, OUTPUT), chunk.woff2);
+}
+const css = generateAssets(split, { fontName: "Scripts", engine: "subset", css: true });
+writeFileSync(new URL("Scripts.css", OUTPUT), css["Scripts.css"]);
 
 // All cases at once, as a build calling extract() in parallel would: WOFF2 output must survive it
 const fontCases = await Promise.all(FONT_CASES.map((definition) => buildFontCase(definition)));

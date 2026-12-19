@@ -8,6 +8,7 @@ const manifest = JSON.parse(
 
 const cases = [
   ...manifest.fontCases.map(({ id, title }) => ({ id, title })),
+  { id: "split-css", title: "Split fonts load by unicode-range" },
   { id: BROWSER_ENTRY_CASE, title: "Browser entry: fontext/browser gives what it gives in Node" },
 ];
 
