@@ -1,3 +1,4 @@
+import { renameCff } from "../font/cff-names";
 import type { Rename } from "../types";
 import type { InstanceAxes } from "./hb-subset";
 import { assertNamedWeight, PIN_WEIGHT, pinnedWeight, WEIGHT_NAMES } from "./rename-option";
@@ -238,5 +239,13 @@ export function renameFont(
     "name",
     writeNameTable({ ...table, records: renamedRecords(table.records, names) }),
   );
-  return withStyleBits(named, linkStyle(names));
+  const cff = sfntTable(named, "CFF ");
+  const result = cff
+    ? withTable(
+        named,
+        "CFF ",
+        renameCff(cff, postScriptName(names), names.family, `${names.family} ${names.style}`),
+      )
+    : named;
+  return withStyleBits(result, linkStyle(names));
 }

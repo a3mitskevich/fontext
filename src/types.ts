@@ -184,7 +184,7 @@ interface BaseOption {
   /**
    * Rewrite the family and style names, e.g. after pinning wght, which leaves the names of the
    * default instance: name ids 1, 2, 4 and 6 (3, 16 and 17 when needed) in Windows English, and
-   * the bold and italic bits of OS/2 and head. Names inside CFF outlines stay.
+   * the bold and italic bits of OS/2 and head. CFF1 names follow the family, full and PostScript names.
    */
   rename?: Rename;
   /** Name ids to keep. */

@@ -23,7 +23,7 @@ function readOffset(data: Uint8Array, at: number, size: number): number {
   return value;
 }
 
-function readIndex(data: Uint8Array, at: number): CffIndex {
+export function readIndex(data: Uint8Array, at: number): CffIndex {
   const count = readOffset(data, at, 2);
   if (count === 0) {
     return { count, items: [], end: at + 2 };
@@ -76,17 +76,15 @@ function readInteger(dict: Uint8Array, at: number): number {
   return byte - 139;
 }
 
-/** The integer operands of every one-byte operator of a DICT. */
-function readDict(dict: Uint8Array): Map<number, number[]> {
+/** Integer operands by operator, including escaped operators such as FDArray. */
+export function readDict(dict: Uint8Array): Map<number, number[]> {
   const entries = new Map<number, number[]>();
   let operands: number[] = [];
   let at = 0;
   while (at < dict.length) {
     const byte = dict[at];
     if (byte <= 21) {
-      if (byte !== ESCAPE) {
-        entries.set(byte, operands);
-      }
+      entries.set(byte === ESCAPE ? ESCAPE * 256 + dict[at + 1] : byte, operands);
       operands = [];
       at += byte === ESCAPE ? 2 : 1;
     } else {
@@ -107,4 +105,16 @@ export function cffSubroutines(font: Uint8Array): { global: number; hasLocal: bo
   const [size, offset] = readDict(topDicts.items[0]).get(PRIVATE) ?? [0, 0];
   const privateDict = readDict(cff.subarray(offset, offset + size));
   return { global, hasLocal: privateDict.has(SUBRS) };
+}
+
+const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+export function cffNames(font: Uint8Array) {
+  const data = requiredSfntTable(font, "CFF ");
+  const names = readIndex(data, data[2]);
+  const top = readIndex(data, names.end);
+  const strings = readIndex(data, top.end);
+  const dict = readDict(top.items[0]);
+  const label = (op: number) => text(strings.items[(dict.get(op)?.[0] ?? 0) - 391]);
+  return { postScript: text(names.items[0]), full: label(2), family: label(3) };
 }
