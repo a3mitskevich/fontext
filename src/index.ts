@@ -31,3 +31,6 @@ export {
   type Preset,
 } from "./types";
 export type Extract = typeof extract;
+export { generateAssets, type AssetOptions } from "./assets";
+export { scanIcons, type IconSelection } from "./scan";
+export type { GlyphMeta } from "./types";
