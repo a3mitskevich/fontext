@@ -1,5 +1,73 @@
 # Roadmap
 
+## Delivery plan — 2026-12-19
+
+The feature stack ends at #105. It includes the output controls in phase 21, opt-in icon metrics
+for #108, source scanning, asset generation and Vite. Merging icon fonts stays in the backlog (20.9).
+**Safari on macOS and CI against the integrated base are outstanding.**
+
+### Pull requests
+
+| PR | Base → head | Scope on GitHub | Local verification and remaining work |
+| --- | --- | --- | --- |
+| [#99](https://github.com/a3mitskevich/fontext/pull/99) | `main` → `f9a6ad4` | `extract()` rejects invalid input asynchronously. | Merged as `35abe3e` with green CI. The unchecked CI item is stale. |
+| [#100](https://github.com/a3mitskevich/fontext/pull/100) | `main` → `8f38aac` | Release Please proposes 2.0.1 for #99 alone. | Separate release decision and required review. Merging can trigger npm publication. |
+| [#101](https://github.com/a3mitskevich/fontext/pull/101) | #99 → `27209bf` | Direct hb-subset and selective ligature closure. | Selected and unselected ligatures checked in browsers. Integrate only the two commits after #99. |
+| [#102](https://github.com/a3mitskevich/fontext/pull/102) | #101 → `3e3c72f` | Repack icons using the source units per em, with bounds for small and wide glyphs. | Firefox and WebKit passed. #105 adds opt-in source metrics for #108. Safari pending. |
+| [#103](https://github.com/a3mitskevich/fontext/pull/103) | #102 → `97a148b` | Hinting, layout features, names, dropped tables and `transform`. | #105 supersedes the interim `target` API with `preset`. Safari pending. |
+| [#104](https://github.com/a3mitskevich/fontext/pull/104) | #103 → `af23bf4` | `split: "scripts"` for subset and convert, chunk files, ranges, reports and warnings. | CSS loading and the README fallback callback passed in browsers and Rive respectively. Safari pending. |
+| [#105](https://github.com/a3mitskevich/fontext/pull/105) | #104 → `feat/subset-output-control` | Phase 21, variable fonts, presets and phase 20 tooling. | CFF renaming, glyph-indexed tables and real Rive rendering verified. Safari pending. |
+
+CI runs for PRs targeting `main`. The checks below cover the combined changes on the tip of the stack.
+
+### P0 — Output correctness
+
+- [x] **API** — explicit options override `preset`, then engine defaults apply. Presets never choose formats.
+      Reject `target` in JS and config (including batch), unknown engines and `GSUB` drops that break a requested ligature.
+- [x] **Output** — implemented 21.10 and 21.11. Seven comparisons against a separate build of `aff0030`
+      matched all 38 buffers, metadata, reports and warnings for unchanged options across all three engines.
+- [x] **[Issue #108](https://github.com/a3mitskevich/fontext/issues/108)** — with the attached Material Symbols
+      Outlined font at 48 px, Chromium measured `archive` at 48 px in the source and 40 px in default `icon`.
+      `--preserve-metrics` and `--engine subset -l archive` matched the source's 48 px advance, 58 px line height,
+      ascent 53, descent 5 and ink bounds. Subset kept all four axes. `--axes 'wght=700,*=default'` made it static.
+- [x] **Documentation** — engine choices, CLI and config, normalization, preset migration, tables, axes,
+      mixed-script ligatures, `legacy-kern` losses, `rlig` closure and generated files in [README](README.md).
+- [x] **Browsers** — 100/100, 25 cases each in Chrome for Testing 157.0.8103.50 and Playwright 1.63.0
+      Chromium, Firefox and WebKit in Docker. Includes negative controls, ligatures, icon metrics, CFF, variable
+      instances and ranges, presets, `fontext/browser` and actual `unicode-range` loading with Common and Inherited.
+- [x] **Rive Runtime** — `npm run test:e2e:rive` uses @rive-app/webgl2 2.61.0 and local WASM.
+      Chromium 156 drew a pinned `outline-render` TTF identically to a hand-built reference. The Latin primary
+      plus fallbacks for Ω (U+03A9) and Д (U+0414) matched the full font pixel for pixel.
+      Removing fallback, hiding `.notdef` and switching to the default instance each changed the frame.
+- [ ] **Safari** — `npm run test:e2e:safari` needs macOS and Safari remote automation. The local Linux runner
+      stops before the first case because `/usr/bin/safaridriver` is missing. Record the version, revision and
+      all 25 results before release. Safari 18.3 in #95 predates the stack. WebKit is tracked separately.
+
+### P1–P2 — Phase 20 and verification
+
+- [x] **P1** — split the CLI and cover its modules, upgrade TypeScript, generate CSS, SCSS, types and SVG assets.
+- [x] **P2** — scan sources, then build the Vite plugin on the shared selection and CSS generators.
+      Real Chromium HMR passed on font changes and source edits, creation and removal without a page reload.
+- [x] **Build** — clean `npm ci` on Node 22.18.0, lint, formatting, typecheck, build, publint and
+      Are the Types Wrong passed. On Node 22.14.0 the existing dev dependencies reject a fresh install.
+      The packed runtime installed with `--engine-strict` and ran on Node 22.13.0.
+- [x] **Tests** — baseline `aff0030` passed 653 tests. The updated stack passed 710/710 in source and dist
+      on Node 24.21.0, also 710/710 dist on 22.14.0, 22.18.0 and 26.15.1. Coverage on 22.14.0 and 24.21.0
+      includes the CLI, with 92.69% lines, 88.15% branches, 96.66% functions and 93.08% statements.
+- [x] **Package** — clean tarball installation, ESM, `require(esm)`, CLI, WASM and browser entry without Vite.
+      Strict TypeScript 7.0.2 consumer of all three entries, Sass compilation and Vite 8.4.4 production build
+      passed with generated declarations and hashed font URLs. tsdown 0.23.0 still labels TS 7 support experimental.
+
+### Integration order
+
+1. Decide on 2.0.1 before landing features if #100 should remain a patch release.
+2. #99's head and `main` have identical trees and different commit IDs. Compare #101 against `f9a6ad4`
+   and carry only its two new commits onto current `main`. A base change alone would list three #99 commits again.
+3. Integrate #101 → #102 → #103 → #104 → #105 in order. Review each incremental diff against its integrated
+   parent and require fresh CI targeting `main`. Keep #103–105 in one release so `target` never ships.
+4. Review the #105 follow-ups by commit. Check the font engines first, followed by asset generation,
+   the CLI, Vite and runtime checks. Repeat the packed consumer and Safari checks on the integrated revision.
+
 ## Phase 1 — Documentation & Structure
 
 - [x] **1.1** Restructure `README.md` — clear value proposition, usage examples, API docs, badges
@@ -60,7 +128,7 @@
 
 ## Phase 10 — Dual Engine
 
-- [x] **10.1** Subset engine — HarfBuzz-based font subsetting via `subset-font`, preserving kerning/hinting/OpenType
+- [x] **10.1** Subset engine — HarfBuzz-based font subsetting (first via `subset-font`, now hb-subset from harfbuzzjs directly), preserving kerning/hinting/OpenType
 - [x] **10.2** Engine router — `extract.ts` routes to icon or subset engine based on `option.engine`
 - [x] **10.3** `characters` option — subset by character string (e.g. `"ABCabc0123"`)
 - [x] **10.4** CLI `--engine` and `--characters` flags
@@ -134,13 +202,32 @@
 - [x] **19.4** Async `createFont()` in `fontext/browser`; WOFF2 rejected there (wawoff2 does not run in browsers), browser entry marked experimental
 - [x] **19.5** CFF + `liga`/`calt` + vmtx fixture generated in Node, reference outlines checked against fontTools, Vite bundle test
 
-## Phase 20 — Backlog
+## Phase 20 — Tooling, exports and backlog
 
-- [ ] **20.1** Split `src/cli.ts` into modules (args, config, watch, output) and unit-test them; drop the coverage exclusion
-- [ ] **20.2** npm trusted publishing (OIDC) instead of `NPM_TOKEN` — needs the trusted publisher configured on npmjs.com
-- [ ] **20.3** TypeScript 7 once tsdown's declaration output supports it as stable
-- [ ] **20.4** `fontext/vite` plugin — build-time icon font generation with a virtual CSS module and HMR
-- [ ] **20.5** Detect used icons by scanning sources for ligature names and code points
-- [ ] **20.6** CSS/SCSS output — `@font-face` with `unicode-range`, icon classes, TS union of icon names
-- [ ] **20.7** Variable fonts — pin or limit axes via subset-font `variationAxes`
-- [ ] **20.8** SVG sprite and per-glyph SVG export from `meta`
+- [x] **20.1** Split CLI argument parsing, config, help, initialization, reporting, execution and watch mode. Test the modules and CLI, including atomic saves, JSON, dry runs and batch jobs. Include the CLI in coverage at the existing thresholds.
+- [x] **20.2** npm trusted publishing — #98 switched the workflow to OIDC. The [2.0.0 publish job](https://github.com/a3mitskevich/fontext/actions/runs/36435111386) succeeded. Remove the legacy publish token separately after confirming it has no other consumers.
+- [x] **20.3** TypeScript 7.0.2 — declarations and strict consumers pass. Track tsdown's experimental TS 7 warning. This overlaps #87.
+- [x] **20.4** `fontext/vite` — optional Vite 8 plugin with `virtual:fontext.css`, build assets, relative base handling and HMR. See `test/vite.spec.ts` and `e2e/run-vite.mjs`.
+- [x] **20.5** `scanIcons` and `--scan` — literal ligatures, classes and code points in selected sources, verified against the font. Explicit selections cover dynamic names.
+- [x] **20.6** `generateAssets` — CSS and SCSS with chunk ranges, icon classes, SCSS map and `IconName` union. Test escaping, stable order, URLs and browser loading.
+- [x] **20.7** Variable fonts — direct hb-subset instancing, see 21.4 and 21.12.
+- [x] **20.8** SVG sprites and per-glyph files from `meta` with safe unique IDs, paths and view boxes. The `svg` format still exports an SVG font.
+- [ ] **20.9** Deferred — merge icon fonts. Each source supplies its own ligatures, raws and ranges. Scale to a shared em, reject duplicate ligatures and code points across inputs, and test deterministic output. Icon engine only.
+
+Dependency PRs are separate from the feature stack. #87 and #109 (Vite 8.4.4) await review.
+The older updates in #75, #81, #82 and #83 conflict with `main`. Reassess them separately.
+
+## Phase 21 — Output control
+
+- [x] **21.1** Tables — `keepTables` brings back `gasp`, `meta` and `PCLT`, tags in both `keepTables` and `dropTables` rejected
+- [x] **21.2** Hinting — `hinting: false` drops `gasp` too; `desubroutinize` option for CFF, measured: 2-8% smaller compressed, up to 45% larger raw
+- [x] **21.3** Metadata — `nameLanguages`, `glyphNames` (post format 2), post format 3 by default
+- [x] **21.4** Variable fonts — `axes` pins axes in all engines and narrows ranges in subset and convert. Icon output is static. Instance once and reject static inputs with axis settings, unknown axes and out-of-range values. Expose `Font.axes`.
+- [x] **21.5** `rename` — family and style names after the pinned weight or given, RIBBI and typographic names, `fsSelection` / `macStyle`
+- [x] **21.6** Presets `web-font` and `outline-render` instead of the unreleased `target`; a preset sets no formats
+- [x] **21.7** `report.tables` — table sizes of the input and the output and the dropped tags
+- [x] **21.8** `findMissingCodePoints()` in Node and `fontext/browser`; `missing-characters` warning of the subset engine
+- [x] **21.9** CLI flags and `.fontextrc.json` keys for all of the above; browser checks of instances against a hand-built reference
+- [x] **21.10** CFF1 `rename` — synchronize the Name INDEX and Top DICT `FullName` and `FamilyName` with `name`. Test shared and absent names, malformed indexes, offsets, CID Font DICTs and both subroutine modes. fontTools reopened Nimbus Sans convert and Source Han Sans KR subset as SFNT and WOFF2 with matching names, outlines and advances.
+- [x] **21.11** Indexed `keepTables` — unsplit binary convert preserves every glyph ID, including unmapped glyphs, for `SVG `, `morx`, `kerx` and paired `EBDT`/`EBLC`. Cover companion tables, conflicts and WOFF2 round trips. Reject subset, icon, split, axes and transforms.
+- [x] **21.12** Axis defaults — `"default"`, `"*": "default"`, `unpinned-axes` and `report.axes`. Keep `notdefOutline` by default in `outline-render`, support `ignoreControls` for missing characters, drop `STAT` and its exclusive names when all axes are pinned.

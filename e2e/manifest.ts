@@ -46,6 +46,7 @@ export interface FontCase {
   /** Glyphs of the SVG font: single characters or ligature texts. */
   svgSamples: Sample[];
   metrics?: Metrics;
+  compareMetrics?: boolean;
 }
 
 export type CallResult = { value: unknown } | { error: string };
@@ -58,6 +59,7 @@ export interface BrowserCall {
     | { name: "findMetaByLigatures"; ligatures: string[] }
     | { name: "findMetaByCodePoints"; codePoints: number[] }
     | { name: "findLigaturesByRaws"; raws: string[] }
+    | { name: "findMissingCodePoints"; text: string }
     | { name: "createFont" };
   expected: CallResult;
 }

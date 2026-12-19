@@ -12,6 +12,8 @@ export default defineConfig({
   timeout: 120_000,
   use: { baseURL: `http://localhost:${PORT}` },
   projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    { name: "webkit", use: { ...devices["Desktop Safari"] } },
     // The Google Chrome installed on this machine, not Playwright's Chromium build
     { name: "chrome", use: { ...devices["Desktop Chrome"], channel: "chrome" } },
     // Playwright's Firefox build: it can't drive a stock Firefox
