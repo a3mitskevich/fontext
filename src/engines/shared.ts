@@ -159,7 +159,9 @@ async function subsetSfnt(
     flags: (output.flags ?? 0) | SubsetFlag.NO_LAYOUT_CLOSURE,
   });
   // Every feature keeps every ligature; a narrower set may leave one out
-  if (output.layoutFeatures !== "*") {
+  if (output.dropTables?.includes("GSUB")) {
+    await assertLigaturesKept(font, subset, ligatures, true);
+  } else if (output.layoutFeatures !== "*") {
     await assertLigaturesKept(font, subset, ligatures);
   }
   return subset;

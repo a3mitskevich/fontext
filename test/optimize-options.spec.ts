@@ -213,7 +213,7 @@ describe("nameIds and dropTables options", () => {
   it.each<[...EngineCase, dropTables: string[]]>([
     ["subset", { engine: "subset", characters: "abc" }, textFont, ["gasp", "cvt"]],
     ["convert", { engine: "convert" }, textFont, ["gasp", "cvt"]],
-    ["icon", { ligatures: ["home"] }, ttfOriginalFont, ["GSUB"]],
+    ["icon", { unicodeRanges: ["U+E88A"] }, ttfOriginalFont, ["GSUB"]],
   ])("should drop the given tables (%s engine)", async (_, option, font, dropTables) => {
     const before = tablesOf(await ttfOf(font, option));
     const after = tablesOf(await ttfOf(font, { ...option, dropTables }));

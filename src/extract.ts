@@ -15,6 +15,8 @@ import { assertSplit } from "./engines/split";
 import { assertAxesOption } from "./engines/instance";
 import { toBuffer } from "./input";
 
+export const TARGET_REMOVED =
+  'target was replaced by preset: use "web-font" or "outline-render" and set formats separately';
 // Removed in 2.0.0; untyped callers and config files would otherwise lose the space silently
 export const WITH_WHITESPACE_REMOVED =
   'withWhitespace was removed: add " " to characters to keep the space (subset engine), the icon engine never extracts it';
@@ -32,6 +34,12 @@ export default async function extract(
     throw new Error("fontName is required");
   }
 
+  if (!["icon", "subset", "convert"].includes(engine)) {
+    throw new Error(`Invalid engine: ${JSON.stringify(engine)}. Use icon, subset or convert`);
+  }
+  if ("target" in option) {
+    throw new Error(TARGET_REMOVED);
+  }
   if ("withWhitespace" in option) {
     throw new Error(WITH_WHITESPACE_REMOVED);
   }
