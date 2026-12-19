@@ -21,6 +21,7 @@ export async function assertLigaturesKept(
   source: Font,
   subset: Uint8Array,
   ligatures: readonly string[],
+  droppedGsub = false,
 ): Promise<void> {
   const formed = ligatures.filter((text) => formsLigature(source, text));
   if (formed.length === 0) {
@@ -30,6 +31,9 @@ export async function assertLigaturesKept(
   const lost = formed.filter((text) => !formsLigature(output, text));
   if (lost.length === 0) {
     return;
+  }
+  if (droppedGsub) {
+    throw new Error(`Cannot drop GSUB: required for ligatures ${quoted(lost)}`);
   }
   // A left out feature is needed when turning it off in the source unforms a lost ligature
   const kept = new Set(output.gsubFeatures());

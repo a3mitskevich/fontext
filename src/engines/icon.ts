@@ -94,7 +94,18 @@ export async function extractIcon(
   const font = await createFont(source.content);
   assertLigaturesForm(font, ligatures);
   const foundLigatures = resolveLigatures(font, raws);
-  const ligatureMeta = findMetaByLigatures(font, [ligatures, foundLigatures].flat());
+  const requested = [...ligatures, ...foundLigatures];
+  const multi = requested.filter((text) => [...text].length > 1);
+  if (
+    multi.length > 0 &&
+    optimization.dropTables.includes("GSUB") &&
+    formats.some((f) => f !== "svg")
+  ) {
+    throw new Error(
+      `Cannot drop GSUB: required for ligatures ${multi.map((t) => JSON.stringify(t)).join(", ")}`,
+    );
+  }
+  const ligatureMeta = findMetaByLigatures(font, requested);
   const unicodeMeta =
     unicodeRanges.length > 0 ? findMetaByCodePoints(font, parseUnicodeRanges(unicodeRanges)) : [];
 
