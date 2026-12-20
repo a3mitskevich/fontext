@@ -1,24 +1,25 @@
 # Roadmap
 
-## Delivery plan — 2026-12-19
+## Delivery plan — 2026-12-20
 
 The feature stack ends at #105. It includes the output controls in phase 21, opt-in icon metrics
 for #108, source scanning, asset generation and Vite. Merging icon fonts stays in the backlog (20.9).
-**Safari on macOS and CI against the integrated base are outstanding.**
+Safari on macOS passed according to the separate test report. Release approval is tracked in #100.
 
 ### Pull requests
 
-| PR | Base → head | Scope on GitHub | Local verification and remaining work |
+| PR | Revision on `main` | Scope | Verification |
 | --- | --- | --- | --- |
-| [#99](https://github.com/a3mitskevich/fontext/pull/99) | `main` → `f9a6ad4` | `extract()` rejects invalid input asynchronously. | Merged as `35abe3e` with green CI. The unchecked CI item is stale. |
-| [#100](https://github.com/a3mitskevich/fontext/pull/100) | `main` → `8f38aac` | Release Please proposes 2.0.1 for #99 alone. | Separate release decision and required review. Merging can trigger npm publication. |
-| [#101](https://github.com/a3mitskevich/fontext/pull/101) | #99 → `27209bf` | Direct hb-subset and selective ligature closure. | Selected and unselected ligatures checked in browsers. Integrate only the two commits after #99. |
-| [#102](https://github.com/a3mitskevich/fontext/pull/102) | #101 → `3e3c72f` | Repack icons using the source units per em, with bounds for small and wide glyphs. | Firefox and WebKit passed. #105 adds opt-in source metrics for #108. Safari pending. |
-| [#103](https://github.com/a3mitskevich/fontext/pull/103) | #102 → `97a148b` | Hinting, layout features, names, dropped tables and `transform`. | #105 supersedes the interim `target` API with `preset`. Safari pending. |
-| [#104](https://github.com/a3mitskevich/fontext/pull/104) | #103 → `af23bf4` | `split: "scripts"` for subset and convert, chunk files, ranges, reports and warnings. | CSS loading and the README fallback callback passed in browsers and Rive respectively. Safari pending. |
-| [#105](https://github.com/a3mitskevich/fontext/pull/105) | #104 → `feat/subset-output-control` | Phase 21, variable fonts, presets and phase 20 tooling. | CFF renaming, glyph-indexed tables and real Rive rendering verified. Safari pending. |
+| [#99](https://github.com/a3mitskevich/fontext/pull/99) | `35abe3e` | `extract()` rejects invalid input asynchronously. | CI passed. |
+| [#101](https://github.com/a3mitskevich/fontext/pull/101) | `0a58858` | Direct hb-subset and selective ligature closure. | CI passed. Browser checks cover selected and unselected ligatures. Concurrent calls can retry a failed WASM load. |
+| [#102](https://github.com/a3mitskevich/fontext/pull/102) | `3108822` | Repack icons using the source units per em, with bounds for small and wide glyphs. | CI, Firefox and WebKit passed. #105 adds opt-in source metrics for #108. |
+| [#103](https://github.com/a3mitskevich/fontext/pull/103) | `9c85193` | Hinting, layout features, names, dropped tables and `transform`. | CI passed. #105 replaces the interim `target` API with `preset`. |
+| [#104](https://github.com/a3mitskevich/fontext/pull/104) | `736124f` | `split: "scripts"` for subset and convert, chunk files, ranges, reports and warnings. | CI passed. CSS loading and the README fallback callback passed in browsers and Rive respectively. |
+| [#105](https://github.com/a3mitskevich/fontext/pull/105) | [Final checks](https://github.com/a3mitskevich/fontext/pull/105/checks) | Output controls, variable fonts, presets and phase 20 tooling. | CFF renaming, glyph-indexed tables, Rive rendering and Vite HMR verified. |
+| [#100](https://github.com/a3mitskevich/fontext/pull/100) | Release Please | Generated release notes and version bump. | Review separately before publishing to npm. |
 
-CI runs for PRs targeting `main`. The checks below cover the combined changes on the tip of the stack.
+The browser and runtime checks below cover the combined changes. Rebase and follow-up tests leave
+the implementation from `71ebe14` unchanged.
 
 ### P0 — Output correctness
 
@@ -39,9 +40,9 @@ CI runs for PRs targeting `main`. The checks below cover the combined changes on
       Chromium 156 drew a pinned `outline-render` TTF identically to a hand-built reference. The Latin primary
       plus fallbacks for Ω (U+03A9) and Д (U+0414) matched the full font pixel for pixel.
       Removing fallback, hiding `.notdef` and switching to the default instance each changed the frame.
-- [ ] **Safari** — `npm run test:e2e:safari` needs macOS and Safari remote automation. The local Linux runner
-      stops before the first case because `/usr/bin/safaridriver` is missing. Record the version, revision and
-      all 25 results before release. Safari 18.3 in #95 predates the stack. WebKit is tracked separately.
+- [x] **Safari on macOS** — the separate run for #105 was reported successful on 2026-12-20.
+      The revision supplied for testing was `71ebe14`. No Safari version or runner log was provided.
+      Playwright WebKit is included only in the browser matrix above.
 
 ### P1–P2 — Phase 20 and verification
 
@@ -51,22 +52,22 @@ CI runs for PRs targeting `main`. The checks below cover the combined changes on
 - [x] **Build** — clean `npm ci` on Node 22.18.0, lint, formatting, typecheck, build, publint and
       Are the Types Wrong passed. On Node 22.14.0 the existing dev dependencies reject a fresh install.
       The packed runtime installed with `--engine-strict` and ran on Node 22.13.0.
-- [x] **Tests** — baseline `aff0030` passed 653 tests. The updated stack passed 710/710 in source and dist
-      on Node 24.21.0, also 710/710 dist on 22.14.0, 22.18.0 and 26.15.1. Coverage on 22.14.0 and 24.21.0
-      includes the CLI, with 92.69% lines, 88.15% branches, 96.66% functions and 93.08% statements.
+- [x] **Tests** — baseline `aff0030` passed 653 tests. At `71ebe14`, 710/710 passed on Node 24.21.0
+      in source and dist, also in dist on 22.14.0, 22.18.0 and 26.15.1. With the new retry, CFF, CLI and Vite
+      tests, 735/735 passed in source and dist on Node 24.21.0 and in dist on 22.14.0. Coverage on 24.21.0
+      includes the CLI, with 97.50% lines, 92.92% branches, 99.29% functions and 97.66% statements.
 - [x] **Package** — clean tarball installation, ESM, `require(esm)`, CLI, WASM and browser entry without Vite.
       Strict TypeScript 7.0.2 consumer of all three entries, Sass compilation and Vite 8.4.4 production build
       passed with generated declarations and hashed font URLs. tsdown 0.23.0 still labels TS 7 support experimental.
 
-### Integration order
+### Integration and release
 
-1. Decide on 2.0.1 before landing features if #100 should remain a patch release.
-2. #99's head and `main` have identical trees and different commit IDs. Compare #101 against `f9a6ad4`
-   and carry only its two new commits onto current `main`. A base change alone would list three #99 commits again.
-3. Integrate #101 → #102 → #103 → #104 → #105 in order. Review each incremental diff against its integrated
-   parent and require fresh CI targeting `main`. Keep #103–105 in one release so `target` never ships.
-4. Review the #105 follow-ups by commit. Check the font engines first, followed by asset generation,
-   the CLI, Vite and runtime checks. Repeat the packed consumer and Safari checks on the integrated revision.
+- [x] Rebase the two new #101 commits onto `main` without duplicating #99. Add a regression test for
+      a failed WASM load. Integrate #101 → #102 → #103 → #104 with fresh CI after each base change.
+- [x] Rebase #105 onto the resulting `main`. Compare its implementation with `71ebe14`.
+      The only additions after that revision are tests and this roadmap update.
+- [ ] **Release** — review the generated version and changelog in #100 after the feature PRs.
+      Ship #103–105 together so only `preset` reaches npm. Merging #100 can publish the package.
 
 ## Phase 1 — Documentation & Structure
 
