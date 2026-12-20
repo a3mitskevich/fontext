@@ -4,6 +4,56 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.0](https://github.com/a3mitskevich/fontext/compare/fontext-v2.0.0...fontext-v2.1.0) (2026-12-20)
+
+
+### Features
+
+* cli flag to split fonts by script ([0d92ac6](https://github.com/a3mitskevich/fontext/commit/0d92ac695be608298709bfe0225e37470abb7fde))
+* cli flags for axes, names and tables ([bf8bcb6](https://github.com/a3mitskevich/fontext/commit/bf8bcb6cc6a2c6677407e4357a785aaf78de5502))
+* cli flags for targets and optimization options ([1c98383](https://github.com/a3mitskevich/fontext/commit/1c983839834bebc1fe87613c9615d08ea4805337))
+* **cli:** support source globs, icon metrics and generated files ([81bc687](https://github.com/a3mitskevich/fontext/commit/81bc6870ca421864bc6dafca7e9e5e1fdbe93d17))
+* **convert:** retain glyph IDs for indexed source tables ([e249b90](https://github.com/a3mitskevich/fontext/commit/e249b905c5ab29c26fe909650cb59d1ed9c54f09))
+* desubroutinize option for CFF fonts ([f92bd86](https://github.com/a3mitskevich/fontext/commit/f92bd86245f0249220c90d07df31eaad1a149503))
+* drop gasp without hinting and keep glyph names on request ([3177c08](https://github.com/a3mitskevich/fontext/commit/3177c0852b6bf5b22c09a8480452668af0142467))
+* drop STAT from a font with every axis pinned ([391a815](https://github.com/a3mitskevich/fontext/commit/391a8152c14f27019ab883609be3505780a9484b))
+* find code points a font does not map ([06ab575](https://github.com/a3mitskevich/fontext/commit/06ab5756419a9ef24c6a5ece13c26062d12f68ca))
+* **icon:** preserve source advances and line metrics on request ([2d4233a](https://github.com/a3mitskevich/fontext/commit/2d4233a17d5fe3e41b6be0226306da644290229b))
+* keep tables that do not refer to glyph ids ([16021fc](https://github.com/a3mitskevich/fontext/commit/16021fcb60a89bca99a5b3a89f662bf76098d832))
+* keep the outline of .notdef on request ([5f468c0](https://github.com/a3mitskevich/fontext/commit/5f468c066be0ee124aa2c767b23d1d8a6cce9f22))
+* leave control characters out of the missing characters on request ([84d0edb](https://github.com/a3mitskevich/fontext/commit/84d0edbd8cec2c40bc245331eba22f65b688f7c0))
+* name languages to keep ([668286b](https://github.com/a3mitskevich/fontext/commit/668286b19e5f6c5b14861fcd72130ad459606d73))
+* optimization options for hinting, layout features, names and tables ([a718dd8](https://github.com/a3mitskevich/fontext/commit/a718dd89032d8ccaa3094cf125e2471f5a2ae41f))
+* pin and narrow variation axes ([23af4cf](https://github.com/a3mitskevich/fontext/commit/23af4cf4a81d046dfde3fd47fd178240c0808160))
+* pin axes at their defaults ([4a6d95c](https://github.com/a3mitskevich/fontext/commit/4a6d95cef369aa82dead4ffdcfe64531f014ead0))
+* presets web-font and outline-render instead of targets ([e99692f](https://github.com/a3mitskevich/fontext/commit/e99692f4c6b3a0ccf8038673ca3fedea22ab2b61))
+* read and write the name table ([531134c](https://github.com/a3mitskevich/fontext/commit/531134c0c312b24f7e23fd047d49e6b25c78f404))
+* rename the output font ([805a397](https://github.com/a3mitskevich/fontext/commit/805a397429ff5a1664bcc95179036fcea95ed5a6))
+* report the pinned and variable axes ([f37a0d4](https://github.com/a3mitskevich/fontext/commit/f37a0d46bd1b8c04a8fadcf90502367d3cde3cb6))
+* scan icon usage and generate styles, types and SVG assets ([6ad88b5](https://github.com/a3mitskevich/fontext/commit/6ad88b5282d58a27968c9a37f1933ab3680459e7))
+* split subset and convert output by script ([7af08c1](https://github.com/a3mitskevich/fontext/commit/7af08c15f9ce3321cd8d68100ee5f4b856ebc04c))
+* table sizes in the report ([9c2d26d](https://github.com/a3mitskevich/fontext/commit/9c2d26dc29821f4a2f5d9a8779009d8794b85c9a))
+* target presets for web and runtime ([bf4de44](https://github.com/a3mitskevich/fontext/commit/bf4de44ac5f1a1d437430c1bec1221bfd1b49548))
+* transform hook for the final TrueType font ([a120c29](https://github.com/a3mitskevich/fontext/commit/a120c293470d33133ee211e421ea79447ef3621b))
+* **vite:** build icon fonts and update virtual CSS on edits ([0e0fd1b](https://github.com/a3mitskevich/fontext/commit/0e0fd1ba17afb8ae68a79b43672fcb85af189f32))
+* warn about characters the font does not map ([d2dc783](https://github.com/a3mitskevich/fontext/commit/d2dc7832b42dce744e34cbf9ad525db67e60dc05))
+
+
+### Bug Fixes
+
+* **extract:** reject obsolete options and broken ligatures ([9054880](https://github.com/a3mitskevich/fontext/commit/905488061175966de7dd20d5af95a34e6982164b))
+* keep only the requested ligatures in the subset engine ([cb5e3b6](https://github.com/a3mitskevich/fontext/commit/cb5e3b6abcff26719c5e845ac24c018ed36cac3a))
+* reject dropping tables every font needs ([bd354c1](https://github.com/a3mitskevich/fontext/commit/bd354c1a3f2e17ce5c69237a85cc2b365fbbbba0))
+* reject invalid input and options instead of throwing ([984464e](https://github.com/a3mitskevich/fontext/commit/984464ea0ae81fc4a3a5d2951f901b3a94dfc7e8))
+* reject subset ligatures the kept layout features no longer form ([9c85193](https://github.com/a3mitskevich/fontext/commit/9c85193be450a3977ae92fb4c7fc5a9b57b35eb0))
+* **rename:** synchronize internal CFF names with OpenType names ([cb12dd0](https://github.com/a3mitskevich/fontext/commit/cb12dd03a336ffc0c0cff335541524102efb2249))
+
+
+### Performance Improvements
+
+* build icon fonts at the source units per em ([c378aee](https://github.com/a3mitskevich/fontext/commit/c378aeee56218d38fcefb193d65ad6caf921038d))
+* repack icon engine fonts through harfbuzz ([2eca7ef](https://github.com/a3mitskevich/fontext/commit/2eca7ef38c3163c96828118a5f405bb0dc91b921))
+
 ## [2.0.0](https://github.com/a3mitskevich/fontext/compare/fontext-v1.11.0...fontext-v2.0.0) (2026-09-28)
 
 
