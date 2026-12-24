@@ -262,8 +262,17 @@ export interface IconOption extends BaseOption {
   unicodeRanges?: string[];
 }
 
+/** An additional font for characters missing from the primary font. */
+export interface SubsetDonor {
+  input: FontInput;
+  /** A variable donor must be pinned to a single instance before merging. */
+  axes?: Axes;
+}
+
 export interface SubsetOption extends BaseOption, SourceLayoutOption, SplitOption {
   engine: "subset";
+  /** Supply only missing code points. The primary font wins every overlap. */
+  donor?: SubsetDonor;
   characters?: string;
   /**
    * Leave control characters (line feed, tab) out of the `missing-characters` warning; default

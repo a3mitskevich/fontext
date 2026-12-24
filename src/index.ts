@@ -1,6 +1,7 @@
 import type extract from "./extract";
 
 export { default, default as extract } from "./extract";
+export { mergeFonts } from "./merge";
 export { findMissingCodePoints } from "./glyphs";
 export {
   Format,
@@ -8,6 +9,7 @@ export {
   type MinifyOption,
   type IconOption,
   type SubsetOption,
+  type SubsetDonor,
   type ConvertOption,
   type ExtractedResult,
   type FontChunk,
