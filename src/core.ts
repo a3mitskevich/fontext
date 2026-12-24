@@ -134,6 +134,15 @@ export function assertMissingCodePointsOptions(options: unknown): void {
  */
 export function missingCodePoints(font: Font, text: string, ignoreControls = false): number[] {
   const codePoints = new Set([...text].map((char) => char.codePointAt(0) ?? 0));
+  return missingFromSelection(font, codePoints, ignoreControls);
+}
+
+/** Apply the same control and default-ignorable policy to text and explicit code points. */
+export function missingFromSelection(
+  font: Font,
+  codePoints: ReadonlySet<number>,
+  ignoreControls = false,
+): number[] {
   return [...codePoints].filter(
     (codePoint) =>
       (font.glyphForCodePoint(codePoint) ?? NOTDEF) === NOTDEF &&

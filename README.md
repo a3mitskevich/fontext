@@ -39,6 +39,8 @@ both:
   rasterize or for runtimes that draw the outlines themselves. The report lists the size of every table (see [Presets and optimization options](#presets-and-optimization-options))
 - **Variable fonts** — pin or narrow axes such as `wght` and name the instance after its weight (see
   [Variable fonts](#variable-fonts))
+- **[Combine TrueType fonts](#combining-truetype-fonts)** — merge two fonts in order, or fill gaps
+  in a subset from a donor font
 - **Coverage** — find the characters of a text a font lacks before subsetting it, and a warning when a subset misses
   some
 
@@ -235,6 +237,7 @@ is WOFF2. To use several fonts, give each plugin a distinct `moduleId` ending in
 | `raws`           | `string[]`       | `[]`                   | Raw unicode characters — Fontext will resolve their ligatures automatically                                                                                            |
 | `unicodeRanges`  | `string[]`       | `[]`                   | Unicode ranges to extract (e.g. `['U+E000-U+E100', 'U+F000']`)                                                                                                         |
 | `characters`     | `string`         | —                      | Characters to keep (e.g. `'ABCabc0123'`) — subset engine only                                                                                                          |
+| `donor`          | `SubsetDonor`    | —                      | Supply missing characters from another TTF, [subset engine only](#combining-truetype-fonts) |
 | `preserveMetrics` | `boolean`       | `false`                | Keep source advances, em and line metrics in the icon engine |
 | `ignoreControls` | `boolean`        | `false`                | Leave control characters out of the `missing-characters` warning — subset engine only                                                                                  |
 | `engine`         | `Engine`         | `'icon'`               | `'icon'` for ligature fonts, `'subset'` for text fonts (preserves kerning), `'convert'` to change format only                                                          |
@@ -544,6 +547,67 @@ const missing = await findMissingCodePoints(font, translations.join("\n"), {
 });
 // [0x416, 0x1f600] — "Ж" and "😀", not the line feeds
 ```
+
+### Combining TrueType fonts
+
+`mergeFonts(first, second): Promise<Buffer>` builds one TTF from two complete fonts or two subsets.
+Each `FontInput` can be a `Buffer`, `Uint8Array` or `ArrayBuffer`. The inputs stay unchanged.
+The output maps the union of their Unicode code points. **The first font wins every overlap**,
+including spaces, digits and punctuation. It also supplies the family, line metrics and variation axes.
+The second font scales to its units per em.
+
+```typescript
+import { extract, mergeFonts } from "fontext";
+
+const combined = await mergeFonts(latinTtf, georgianTtf);
+
+// Reuse the same combined font for different selections.
+const { ttf } = await extract(combined, {
+  engine: "subset",
+  fontName: "Labels",
+  characters: "Hello საქართველო 123",
+  formats: ["ttf"],
+});
+```
+
+Merging keeps both glyph stores, including unmapped components and layout targets.
+It rebuilds composite references and the applicable GSUB, GPOS and GDEF rules.
+The result can be large. Cache it by both inputs **in order** if several selections share the pair.
+
+For a single selection, pass `donor: { input, axes? }` to the subset engine. This includes only
+missing code points and the glyphs needed to draw and shape them. The primary font's `axes` and
+the donor's `axes` are independent. This example uses a variable donor with a weight axis.
+
+```typescript
+const { woff2, warnings } = await extract(latinTtf, {
+  engine: "subset",
+  fontName: "Labels",
+  characters: "Hello საქართველო 123",
+  donor: { input: variableGeorgianTtf, axes: { wght: 700, "*": "default" } },
+  formats: ["woff2"],
+});
+```
+
+- When the primary covers the request, the subset is byte-identical to one made without `donor`.
+  Only a missing code point triggers a lookup in the second font. `ignoreControls` applies to that lookup.
+- `missing-characters` reports characters absent from both fonts. Losing a requested, available
+  character during the merge or subsequent subset rejects the call. Size and axis reports refer to
+  the primary input. A user `transform` runs on the combined subset, once per output including chunks.
+- Both operations require individual, uncompressed TTFs with `glyf` outlines for merging.
+  The first may be static or variable. The second must be static at merge time. For a variable
+  second font, pin every axis explicitly with [convert](#variable-fonts) before `mergeFonts`,
+  or supply `donor.axes`. Omit `donor.axes` for a static font. The combined glyph limit is 65,535.
+- CFF, collections, color glyphs, embedded bitmap strikes and AAT substitution tables are unsupported.
+  The first font owns the TrueType hint program and legacy `kern` table. Instructions from the second
+  font are discarded because they refer to its own hint program. Use GPOS for kerning in that font.
+  Custom tables may be lost.
+- Selection is by code point. A shared character keeps the same source in every language.
+  Substitutions and mark positioning spanning glyphs from different fonts may not work.
+  Verify representative words and combining marks with the intended renderer.
+
+Both APIs are available from the Node.js entry point. The merge path loads `ot-builder` on demand.
+With the current lockfile it adds 39 installed production packages (about 2.9 MB on Linux).
+Ordinary extraction does not load it.
 
 ### Splitting by script
 

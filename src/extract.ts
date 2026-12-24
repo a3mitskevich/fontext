@@ -40,6 +40,17 @@ export default async function extract(
   if ("target" in option) {
     throw new Error(TARGET_REMOVED);
   }
+  if ("donor" in option && option.donor !== undefined) {
+    if (engine !== "subset") {
+      throw new Error("donor is only available in the subset engine");
+    }
+    const { donor } = option;
+    if (!donor || typeof donor !== "object" || !("input" in donor)) {
+      throw new TypeError("donor must specify a font in donor.input");
+    }
+    toBuffer(donor.input);
+    assertAxesOption(donor.axes, "subset");
+  }
   if ("preserveMetrics" in option && option.preserveMetrics !== undefined) {
     if (typeof option.preserveMetrics !== "boolean") {
       throw new TypeError("preserveMetrics must be a boolean");
