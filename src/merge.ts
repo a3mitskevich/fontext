@@ -1,8 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
+import type { Ot } from "ot-builder";
 import { openFont, type Font } from "./font/font";
+import type { KernLoss } from "./font/kern";
+import type { MalformedFontError } from "./font/reader";
 import { checkGlyphTables, requiredSfntTable, sfntTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
+import { prepareLayout } from "./merge-layout";
 import type { FontInput } from "./types";
 
 const TRUETYPE = 0x00_01_00_00;
@@ -54,19 +58,66 @@ function checkMapping(first: Font, second: Font, offset: number, output: Font): 
   }
 }
 
-async function combine(primary: Buffer, secondary: Buffer): Promise<Buffer> {
+/**
+ * Use HarfBuzz's nominal mappings even when there is no Windows cmap for ot-builder to read.
+ * Keep the variation sequences ot-builder read from format 14.
+ */
+function useUnicodeMap(font: Ot.Font, source: Font): void {
+  const map = font.cmap?.unicode;
+  if (!map) {
+    throw new Error("Missing cmap");
+  }
+  const glyphs = font.glyphs.decideOrder();
+  map.clear();
+  for (const cp of source.codePoints) {
+    const glyph = source.glyphForCodePoint(cp);
+    if (glyph) {
+      map.set(cp, glyphs.at(glyph));
+    }
+  }
+}
+
+interface MergedFont {
+  readonly content: Buffer;
+  /** Subsetting removes the original kern table and must report any pairs GPOS couldn't take. */
+  readonly kernLoss: KernLoss | MalformedFontError | undefined;
+}
+
+async function combine(
+  primary: Buffer,
+  secondary: Buffer,
+  first: Font,
+  second: Font,
+): Promise<MergedFont> {
   const { CliProc, FontIo, Ot } = await import("ot-builder");
   const original = FontIo.readSfntOtf(primary);
+  const other = FontIo.readSfntOtf(secondary);
+  // Primary glyph IDs stay valid. Preserve MATH as-is to avoid parsing the empty
+  // MathGlyphInfo offsets that ot-builder rejects in DejaVu.
+  const math = original.tables.get("MATH");
+  original.tables.delete("MATH");
+  other.tables.delete("MATH");
   const basis = FontIo.readFont(original, Ot.ListGlyphStoreFactory);
-  const addition = FontIo.readFont(FontIo.readSfntOtf(secondary), Ot.ListGlyphStoreFactory);
+  const addition = FontIo.readFont(other, Ot.ListGlyphStoreFactory);
+  useUnicodeMap(basis, first);
+  useUnicodeMap(addition, second);
   // Instructions from a different font can reference incompatible fpgm, prep and cvt programs.
   for (const glyph of addition.glyphs.decideOrder()) {
     glyph.hints = null;
   }
   CliProc.rebaseFont(addition, basis.head.unitsPerEm);
+  const kernLoss = prepareLayout(basis, addition, original.tables.get("kern"), Ot.Gpos);
   CliProc.mergeFonts(basis, addition, Ot.ListGlyphStoreFactory, { preferOverride: false });
   CliProc.consolidateFont(basis);
   const result = FontIo.writeFont(basis);
+  if (math) {
+    result.tables.set("MATH", math);
+  }
+  // The writer omits glyf for empty glyphs. Follow hb-subset and pad the empty
+  // TrueType table with one byte outside the zero-length glyph ranges.
+  if (!result.tables.has("glyf") && result.tables.get("loca")?.every((byte) => byte === 0)) {
+    result.tables.set("glyf", Buffer.alloc(1));
+  }
   // Primary glyph indices remain valid for legacy kern. Keep its non-indexed metadata too.
   for (const tag of ["kern", "gasp", "meta", "PCLT"]) {
     const data = original.tables.get(tag);
@@ -74,7 +125,7 @@ async function combine(primary: Buffer, secondary: Buffer): Promise<Buffer> {
       result.tables.set(tag, data);
     }
   }
-  return FontIo.writeSfntOtf(result);
+  return { content: FontIo.writeSfntOtf(result), kernLoss };
 }
 
 /**
@@ -82,6 +133,14 @@ async function combine(primary: Buffer, secondary: Buffer): Promise<Buffer> {
  * shared code point. Pin a variable second font with convert before calling this function.
  */
 export async function mergeFonts(first: FontInput, second: FontInput): Promise<Buffer> {
+  const { content } = await mergeWithDiagnostics(first, second);
+  return content;
+}
+
+export async function mergeWithDiagnostics(
+  first: FontInput,
+  second: FontInput,
+): Promise<MergedFont> {
   const primary = Buffer.from(toBuffer(first));
   const secondary = Buffer.from(toBuffer(second));
   assertMergeInput(primary, "first");
@@ -95,16 +154,20 @@ export async function mergeFonts(first: FontInput, second: FontInput): Promise<B
     throw new Error(`Cannot merge ${total} glyphs into one TTF (maximum ${MAX_GLYPHS})`);
   }
 
-  let output: Buffer;
+  const firstFont = await openFont(primary);
+  const secondFont = await openFont(secondary);
+  let merged: MergedFont;
   try {
-    output = await combine(primary, secondary);
+    merged = await combine(primary, secondary, firstFont, secondFont);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot merge the two TrueType fonts: ${message}`, { cause: error });
   }
+  const output = merged.content;
+  assertMergeInput(output, "merged");
   if (countGlyphs(output) !== total) {
     throw new Error("Font merge changed the number of glyphs");
   }
-  checkMapping(await openFont(primary), await openFont(secondary), offset, await openFont(output));
-  return output;
+  checkMapping(firstFont, secondFont, offset, await openFont(output));
+  return merged;
 }

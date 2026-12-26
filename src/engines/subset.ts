@@ -36,9 +36,7 @@ async function buildSubset(
   });
   const fonts = await encodeFromTtf(ttf, formats);
   const subsetted = await createFont(ttf);
-  if (source.available) {
-    checkSelection(selection, source.available, subsetted);
-  }
+  checkSelection(selection, source, subsetted);
   return {
     result: {
       ...fonts,
@@ -92,8 +90,8 @@ export async function extractSubset(
 
   const primary = await loadSource(content, option.axes);
   const selection: SubsetSelection = { codePoints, ligatures };
-  const source = option.donor
-    ? await addDonor(primary, selection, option.donor, option.ignoreControls)
+  const source: SubsetSource = option.donor
+    ? await addDonor(primary, selection, option.donor, optimization, option.ignoreControls)
     : primary;
   // Planned first, so a ligature of two scripts rejects before anything is subset
   const plans = option.split ? await planSplit(source.content, selection) : undefined;
@@ -102,6 +100,7 @@ export async function extractSubset(
   const warnings = [
     unpinnedAxesWarning(source.inputAxes, option.axes),
     await missingCharacters(source, option),
+    ...(source.mergeWarnings ?? []),
   ].filter((warning) => warning !== undefined);
   const result = { ...built.result, warnings: [...warnings, ...built.result.warnings] };
   if (!plans) {

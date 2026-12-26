@@ -100,16 +100,21 @@ const legacyKernWarning = (description: string): FontWarning => ({
     "A version of the font with kerning in GPOS avoids this.",
 });
 
+export function kernLossWarnings(loss: KernLoss | MalformedFontError): FontWarning[] {
+  const description =
+    loss instanceof MalformedFontError ? `it was left out: ${loss.message}` : lossDescription(loss);
+  return description ? [legacyKernWarning(description)] : [];
+}
+
 async function keepKerning(source: Uint8Array, subset: Uint8Array): Promise<KernedFont> {
   const kern = sfntTable(source, "kern");
   if (!kern || hasGposKern(sfntTable(source, "GPOS"))) {
     return { font: subset, warnings: [] };
   }
   const kept = subsetKern(kern, await matchSubsetGlyphs(source, subset));
-  const description = lossDescription(kept.loss);
   return {
     font: kept.table ? withTable(subset, "kern", kept.table) : subset,
-    warnings: description ? [legacyKernWarning(description)] : [],
+    warnings: kernLossWarnings(kept.loss),
   };
 }
 
@@ -124,7 +129,7 @@ export async function restoreKerning(source: Uint8Array, subset: Uint8Array): Pr
     return await keepKerning(source, subset);
   } catch (error) {
     if (error instanceof MalformedFontError) {
-      return { font: subset, warnings: [legacyKernWarning(`it was left out: ${error.message}`)] };
+      return { font: subset, warnings: kernLossWarnings(error) };
     }
     throw error;
   }

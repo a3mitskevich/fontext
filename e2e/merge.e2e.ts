@@ -1,0 +1,72 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import type * as fontext from "../src";
+import type { SubsetOption } from "../src";
+import { withGposKern } from "../test/merge-fixtures";
+
+const entry = "../dist/index.js";
+const built = (): Promise<typeof fontext> => import(entry);
+const asset = (name: string) => readFileSync(new URL(`../assets/${name}.ttf`, import.meta.url));
+const scripts = asset("font-scripts");
+
+async function subset(primary: Buffer, selection: Partial<SubsetOption>): Promise<Buffer> {
+  const { extract } = await built();
+  const result = await extract(primary, {
+    fontName: "Browser",
+    engine: "subset",
+    formats: ["ttf"],
+    ...selection,
+  });
+  return result.ttf as Buffer;
+}
+
+/** FontFace.load also checks that the browser accepts the generated table directory. */
+function width(page: Page, font: Buffer, text: string): Promise<number> {
+  return page.evaluate(
+    async ({ bytes, sample }) => {
+      const face = await new FontFace("Merged", new Uint8Array(bytes)).load();
+      document.fonts.add(face);
+      const context = document.createElement("canvas").getContext("2d");
+      if (!context) {
+        throw new Error("Cannot measure text without a 2D context");
+      }
+      context.font = "1000px Merged";
+      context.fontKerning = "normal";
+      const measured = context.measureText(sample).width;
+      document.fonts.delete(face);
+      return measured;
+    },
+    { bytes: [...font], sample: text },
+  );
+}
+
+test("Merged fonts keep primary ligatures and kerning alongside donor features", async ({
+  page,
+}) => {
+  const { mergeFonts } = await built();
+  const home = await subset(asset("font"), { characters: "home" });
+  const pairs = withGposKern(asset("font-multi-ligature-lookups"));
+  const fi = await subset(scripts, { characters: "fi" });
+  const ligatures = await subset(fi, { ligatures: ["fi", "home"], donor: { input: home } });
+  const kerning = await subset(scripts, { characters: "AVbc", donor: { input: pairs } });
+  const firstWidth = await width(page, scripts, "AV");
+  expect(firstWidth).toBeCloseTo(1120, 0);
+  for (const font of [await mergeFonts(fi, home), ligatures]) {
+    expect(await width(page, font, "fi")).toBeCloseTo(600, 0);
+    expect(await width(page, font, "home")).toBeCloseTo(1000, 0);
+  }
+  for (const font of [await mergeFonts(scripts, pairs), kerning]) {
+    expect(await width(page, font, "AV")).toBeCloseTo(firstWidth, 0);
+    expect(await width(page, font, "bc")).toBeCloseTo(1150, 0);
+  }
+});
+
+test("Merged fonts containing only a space load and retain its advance", async ({ page }) => {
+  const { mergeFonts } = await built();
+  const space = await subset(scripts, { characters: " " });
+  const cap = await subset(scripts, { characters: "A" });
+  const filled = await subset(cap, { characters: " ", donor: { input: space } });
+  for (const font of [await mergeFonts(space, space), filled]) {
+    expect(await width(page, font, " ")).toBeCloseTo(600, 0);
+  }
+});
