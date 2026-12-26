@@ -1,9 +1,16 @@
 import { describe, it, expect } from "vitest";
 import * as hb from "harfbuzzjs";
 import type { MinifyOption } from "../src";
-import { requiredSfntTable } from "../src/font/sfnt";
+import { packSfnt, readSfnt, requiredSfntTable, tagNumber } from "../src/font/sfnt";
 import { glyphCount } from "../src/font/tables";
-import { extract, textFont, ttfOriginalFont, variableFont } from "./setup";
+import {
+  extract,
+  importFontext,
+  scriptsFont,
+  textFont,
+  ttfOriginalFont,
+  variableFont,
+} from "./setup";
 
 const POST_WITH_NAMES = 0x2_00_00;
 const POST_WITHOUT_NAMES = 0x3_00_00;
@@ -49,6 +56,42 @@ const charNamesOf = (hbFont: ReturnType<typeof fontOf>, text: string): string[] 
   [...text].map((char) => hbFont.glyphName(hbFont.nominalGlyph(char.codePointAt(0) ?? 0) ?? 0));
 
 describe("glyphNames option", () => {
+  it("keeps donor names when the primary post table has no names", async () => {
+    const request = { engine: "subset", characters: "AB", donor: { input: textFont } } as const;
+    const named = await ttfOf(scriptsFont, { ...request, glyphNames: true });
+    expect(postVersion(named)).toBe(POST_WITH_NAMES);
+    expect(charNamesOf(fontOf(named), "AB")).toEqual(["A", "B"]);
+    expect(postVersion(await ttfOf(scriptsFont, request))).toBe(POST_WITHOUT_NAMES);
+  });
+
+  it("creates a post table for donor names when the primary has none", async () => {
+    const { flavor, tables } = readSfnt(scriptsFont);
+    const primary = packSfnt(
+      flavor,
+      tables.filter(({ tag }) => tag !== tagNumber("post")),
+    );
+    const named = await ttfOf(Buffer.from(primary), {
+      engine: "subset",
+      characters: "AB",
+      donor: { input: textFont },
+      glyphNames: true,
+    });
+    expect(postVersion(named)).toBe(POST_WITH_NAMES);
+    expect(charNamesOf(fontOf(named), "AB")).toEqual(["A", "B"]);
+  });
+
+  it("keeps unique glyph names across both stores and preserves the primary names", async () => {
+    const { mergeFonts } = await importFontext();
+    const merged = await mergeFonts(textFont, textFont);
+    const names = glyphNamesOf(merged);
+    // The source itself reuses .notdef and macron. Keep the first use of each name.
+    const original = glyphNamesOf(textFont);
+    for (const name of new Set(original)) {
+      expect(names[original.indexOf(name)]).toBe(name);
+    }
+    expect(new Set(names).size).toBe(names.length);
+  });
+
   it.each(ENGINES)(
     "should write post without glyph names by default (%s engine)",
     async (_, option, font) => {

@@ -4,6 +4,11 @@ import { MalformedFontError } from "./font/reader";
 
 type Layout<L> = Data.Maybe<Ot.GsubGpos.TableT<L>>;
 
+// For Common text such as "123", HarfBuzz can reach latn when no default script exists.
+function fallbackScript<L>({ scripts }: Ot.GsubGpos.TableT<L>) {
+  return scripts.get("DFLT") ?? scripts.get("dflt") ?? scripts.get("latn");
+}
+
 /**
  * An explicit script in either font masks DFLT in the other. The same applies to a named
  * language and the script's default language. Resolve each side's fallbacks before combining
@@ -13,7 +18,7 @@ function extendScripts<L>(table: Layout<L>, other: Layout<L>): void {
   if (!table || !other) {
     return;
   }
-  const fallback = table.scripts.get("DFLT");
+  const fallback = fallbackScript(table);
   for (const [tag, incoming] of other.scripts) {
     const script = table.scripts.get(tag) ?? fallback;
     if (script) {
@@ -59,14 +64,20 @@ function addLegacyPairs(primary: Ot.Font, pairs: KernPair[], Gpos: typeof Ot.Gpo
   const gpos = primary.gpos ?? new Gpos.Table();
   gpos.lookups.push(lookup);
   gpos.features.push(feature);
-  if (!gpos.scripts.has("DFLT")) {
-    gpos.scripts.set("DFLT", { defaultLanguage: null, languages: new Map() });
-  }
   for (const script of gpos.scripts.values()) {
     script.defaultLanguage ??= { requiredFeature: null, features: [] };
     for (const language of [script.defaultLanguage, ...script.languages.values()]) {
       language.features.push(feature);
     }
+  }
+  if (!gpos.scripts.has("DFLT")) {
+    gpos.scripts.set(
+      "DFLT",
+      fallbackScript(gpos) ?? {
+        defaultLanguage: { requiredFeature: null, features: [feature] },
+        languages: new Map(),
+      },
+    );
   }
   primary.gpos = gpos;
 }
