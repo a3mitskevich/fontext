@@ -70,3 +70,17 @@ test("Merged fonts containing only a space load and retain its advance", async (
     expect(await width(page, font, " ")).toBeCloseTo(600, 0);
   }
 });
+
+test("A variable primary preserves a donor icon's advance at a nonzero origin", async ({
+  page,
+}) => {
+  const { mergeFonts } = await built();
+  const primary = asset("font-variable");
+  const symbol = "\uEB3E";
+  const input = await subset(asset("font"), { characters: symbol });
+  const merged = await mergeFonts(primary, input);
+  const filled = await subset(primary, { characters: `A${symbol}`, donor: { input } });
+  for (const font of [input, merged, filled]) {
+    expect(await width(page, font, symbol)).toBeCloseTo(1000, 0);
+  }
+});

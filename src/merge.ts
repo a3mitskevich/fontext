@@ -7,6 +7,7 @@ import { checkGlyphTables, requiredSfntTable, sfntTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
 import { prepareLayout } from "./merge-layout";
+import { extendDeviceWidths, normalizeOrigins } from "./merge-metrics";
 import type { FontInput } from "./types";
 
 const TRUETYPE = 0x00_01_00_00;
@@ -52,6 +53,15 @@ function checkMapping(first: Font, second: Font, offset: number, output: Font): 
         `Font merge changed the primary advance of U+${cp.toString(16).toUpperCase()}`,
       );
     }
+    if (primary === undefined) {
+      const scaled =
+        (second.advanceWidth(expected - offset) * first.unitsPerEm) / second.unitsPerEm;
+      if (Math.abs(output.advanceWidth(expected) - scaled) > 0.5) {
+        throw new Error(
+          `Font merge changed the donor advance of U+${cp.toString(16).toUpperCase()}`,
+        );
+      }
+    }
   }
   if (output.codePoints.length !== union.size) {
     throw new Error("Font merge changed the Unicode repertoire");
@@ -74,6 +84,32 @@ function useUnicodeMap(font: Ot.Font, source: Font): void {
     if (glyph) {
       map.set(cp, glyphs.at(glyph));
     }
+  }
+}
+
+const hasGlyphNames = (font: Ot.Font) =>
+  font.post?.majorVersion === 1 || font.post?.majorVersion === 2;
+
+/** The reader supplies names for unnamed glyphs, but each input has its own naming scope. */
+function mergeGlyphNames(basis: Ot.Font, addition: Ot.Font, Post: typeof Ot.Post): void {
+  if (!hasGlyphNames(basis) && !hasGlyphNames(addition)) {
+    return;
+  }
+  basis.post = basis.post
+    ? { ...basis.post, majorVersion: 2, minorVersion: 0 }
+    : new Post.Table(2, 0);
+  const nextSuffix = new Map<string, number>();
+  for (const glyph of basis.glyphs.decideOrder()) {
+    const name = glyph.name ?? ".gid";
+    let candidate = name;
+    let suffix = nextSuffix.get(name) ?? 2;
+    while (nextSuffix.has(candidate)) {
+      const ending = `.${suffix++}`;
+      candidate = name.slice(0, 255 - ending.length) + ending;
+    }
+    glyph.name = candidate;
+    nextSuffix.set(name, suffix);
+    nextSuffix.set(candidate, 2);
   }
 }
 
@@ -106,9 +142,13 @@ async function combine(
     glyph.hints = null;
   }
   CliProc.rebaseFont(addition, basis.head.unitsPerEm);
+  if (basis.fvar) {
+    normalizeOrigins(addition, Ot);
+  }
   const kernLoss = prepareLayout(basis, addition, original.tables.get("kern"), Ot.Gpos);
   CliProc.mergeFonts(basis, addition, Ot.ListGlyphStoreFactory, { preferOverride: false });
   CliProc.consolidateFont(basis);
+  mergeGlyphNames(basis, addition, Ot.Post);
   const result = FontIo.writeFont(basis);
   if (math) {
     result.tables.set("MATH", math);
@@ -119,12 +159,13 @@ async function combine(
     result.tables.set("glyf", Buffer.alloc(1));
   }
   // Primary glyph indices remain valid for legacy kern. Keep its non-indexed metadata too.
-  for (const tag of ["kern", "gasp", "meta", "PCLT"]) {
+  for (const tag of ["kern", "gasp", "meta", "PCLT", "VDMX"]) {
     const data = original.tables.get(tag);
     if (data) {
       result.tables.set(tag, data);
     }
   }
+  extendDeviceWidths(original, result);
   return { content: FontIo.writeSfntOtf(result), kernLoss };
 }
 

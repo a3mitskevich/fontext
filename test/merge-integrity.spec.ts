@@ -73,6 +73,16 @@ describe("mergeFonts integrity checks", () => {
     await expect(mergeFonts(scriptsFont, multiLookupFont)).rejects.toThrow("remapped U+62");
   });
 
+  it("rejects a changed advance for a character only the donor supplies", async () => {
+    const { mergeFonts } = await importFontext();
+    changeOutput((font) => {
+      const glyph = font.cmap?.unicode.get(0x62);
+      expect.assert(glyph);
+      glyph.horizontal = { start: 0, end: 601 };
+    });
+    await expect(mergeFonts(scriptsFont, multiLookupFont)).rejects.toThrow("donor advance of U+62");
+  });
+
   it("rejects a spurious mapping even if both input repertoires survive", async () => {
     const { mergeFonts } = await importFontext();
     changeOutput((font) => {

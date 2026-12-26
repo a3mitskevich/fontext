@@ -102,6 +102,26 @@ describe("mergeFonts", () => {
     }
   });
 
+  it("keeps digit ligatures using latn as a fallback when a DFLT script is added", async () => {
+    const { mergeFonts } = await importFontext();
+    const digits = await subset(ttfOriginalFont, "123");
+    const letters = await subset(multiLookupFont, "abc");
+    for (const [first, second] of [
+      [digits, letters],
+      [letters, digits],
+    ]) {
+      const donor = { input: second };
+      const merged = await mergeFonts(first, second);
+      const byText = await extract(first, { ...options, characters: "123abc", donor });
+      const byName = await extract(first, { ...options, ligatures: ["123", "abc"], donor });
+      for (const bytes of [merged, byText.ttf as Buffer, byName.ttf as Buffer]) {
+        const font = await openFont(bytes);
+        expect(font.shape("123")).toHaveLength(1);
+        expect(font.shape("abc")).toHaveLength(1);
+      }
+    }
+  });
+
   it("reports unsupported legacy kerning even when the donor adds GPOS kerning", async () => {
     const selection = {
       ...options,

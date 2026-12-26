@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FontTransform, SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
+import { readHhea, withRecordPastEnd } from "./ttf-utils";
 import {
   extract,
   importFontext,
@@ -24,6 +25,39 @@ const replaceAt =
     context?.script === script ? replacement : bytes;
 
 describe("subset donor", () => {
+  it("warns once about an unreadable primary kern record and still fills the gaps", async () => {
+    const primary = withRecordPastEnd(scriptsFont, "kern");
+    const selection = {
+      ...options,
+      characters: "AVb",
+      donor: { input: multiLookupFont },
+      split: "scripts",
+    } satisfies SubsetOption;
+    const kept = await extract(primary, selection);
+    const font = await openFont(kept.ttf as Buffer);
+    expect(font.codePoints).toEqual([0x41, 0x56, 0x62]);
+    expect(kept.warnings).toEqual([
+      { code: "legacy-kern", message: expect.stringContaining("Malformed font") },
+    ]);
+    expect(kept.chunks?.flatMap((chunk) => chunk.warnings)).toEqual([]);
+    const dropped = await extract(primary, { ...selection, dropTables: ["kern"] });
+    expect(dropped.warnings).toEqual([]);
+  });
+
+  it("reuses a primary subset with an empty cmap and keeps its metrics", async () => {
+    const empty = await extract(scriptsFont, { ...options, characters: "Z", donor: undefined });
+    const primary = empty.ttf as Buffer;
+    const result = await extract(primary, {
+      ...options,
+      characters: "b",
+      donor: { input: multiLookupFont },
+    });
+    const font = await openFont(result.ttf as Buffer);
+    expect(font.codePoints).toEqual([0x62]);
+    expect(readHhea(result.ttf as Buffer)).toEqual(readHhea(primary));
+    expect(result.warnings).toEqual([]);
+  });
+
   it("does not read an unused donor and returns identical output, including script chunks", async () => {
     const selection = {
       ...options,

@@ -1,7 +1,8 @@
 import { formsLigature, missingFromSelection } from "../core";
 import type { Font } from "../font/font";
 import { createFont } from "../glyphs";
-import { sfntTable } from "../font/sfnt";
+import { MalformedFontError } from "../font/reader";
+import { sfntTable, withTable } from "../font/sfnt";
 import { toBuffer } from "../input";
 import { assertMergeInput, mergeWithDiagnostics } from "../merge";
 import type { Optimization } from "../optimization";
@@ -67,6 +68,32 @@ async function formedLigatures(
   return own.filter((text) => formsLigature(font, text));
 }
 
+/** Keep the original glyph IDs for legacy kerning. Otherwise reduce the primary before merging. */
+async function preparePrimary(content: Buffer, points: ReadonlySet<number>, dropKern: boolean) {
+  let warnings: FontWarning[] = [];
+  if (!dropKern) {
+    try {
+      if (sfntTable(content, "kern")) {
+        return { base: content, warnings };
+      }
+    } catch (error) {
+      if (!(error instanceof MalformedFontError)) {
+        throw error;
+      }
+      warnings = kernLossWarnings(error);
+    }
+  }
+  const reduced = await hbSubset(content, {
+    keepEverything: true,
+    unicodes: points,
+    glyphs: [],
+    dropTables: ["kern"],
+  });
+  // Subsetting a font whose cmap already contains zero subtables can omit the table entirely.
+  const base = sfntTable(reduced, "cmap") ? reduced : withTable(reduced, "cmap", new Uint8Array(4));
+  return { base, warnings };
+}
+
 /**
  * Add only the donor glyphs required for the missing code points, with their layout closure.
  * The regular subset pipeline then handles optimization, warnings, chunks and the transform
@@ -110,17 +137,11 @@ export async function addDonor(
     dropTables: dropTables.includes("GPOS") ? ["MATH", "GPOS"] : ["MATH"],
     flags: SubsetFlag.NO_HINTING | SubsetFlag.GLYPH_NAMES,
   });
-  // Reduce the working set before rebuilding layout tables.
-  // Legacy kern needs the original IDs until the final pass restores pairs and reports losses.
-  const base =
-    !dropTables.includes("kern") && sfntTable(primary.content, "kern")
-      ? primary.content
-      : await hbSubset(primary.content, {
-          keepEverything: true,
-          unicodes: points,
-          glyphs: [],
-          dropTables: ["kern"],
-        });
+  const { base, warnings } = await preparePrimary(
+    primary.content,
+    points,
+    dropTables.includes("kern"),
+  );
   const { ligatures = [] } = selection;
   const formed = new Set([
     ...(await formedLigatures(ligatures, available, primary, first)),
@@ -135,6 +156,6 @@ export async function addDonor(
     content,
     available,
     formed,
-    mergeWarnings: kernLoss ? kernLossWarnings(kernLoss) : [],
+    mergeWarnings: kernLoss ? kernLossWarnings(kernLoss) : warnings,
   };
 }
