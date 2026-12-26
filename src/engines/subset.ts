@@ -4,6 +4,7 @@ import { createFont, findMetaByCodePoints, parseUnicodeRanges } from "../glyphs"
 import { missingCodePoints } from "../core";
 import { missingCharactersWarning } from "./missing-characters";
 import { unpinnedAxesWarning } from "./instance";
+import { addDonor, checkSelection, type SubsetSource } from "./donor";
 import { buildReport } from "./report";
 import { encodeFromTtf, type SubsetSelection, subsetToTtf } from "./shared";
 import { loadSource, type SourceFont } from "./source";
@@ -18,7 +19,7 @@ function collectCodePoints(option: SubsetOption): number[] {
 
 /** Subsets the source to the selection in every requested format. */
 async function buildSubset(
-  source: SourceFont,
+  source: SubsetSource,
   selection: SubsetSelection,
   option: SubsetOption,
   optimization: Optimization,
@@ -35,6 +36,7 @@ async function buildSubset(
   });
   const fonts = await encodeFromTtf(ttf, formats);
   const subsetted = await createFont(ttf);
+  checkSelection(selection, source, subsetted);
   return {
     result: {
       ...fonts,
@@ -86,8 +88,11 @@ export async function extractSubset(
     throw new Error("Subset engine does not support SVG format. Use icon engine for SVG output.");
   }
 
-  const source = await loadSource(content, option.axes);
+  const primary = await loadSource(content, option.axes);
   const selection: SubsetSelection = { codePoints, ligatures };
+  const source: SubsetSource = option.donor
+    ? await addDonor(primary, selection, option.donor, optimization, option.ignoreControls)
+    : primary;
   // Planned first, so a ligature of two scripts rejects before anything is subset
   const plans = option.split ? await planSplit(source.content, selection) : undefined;
   const built = await buildSubset(source, selection, option, optimization);
@@ -95,6 +100,7 @@ export async function extractSubset(
   const warnings = [
     unpinnedAxesWarning(source.inputAxes, option.axes),
     await missingCharacters(source, option),
+    ...(source.mergeWarnings ?? []),
   ].filter((warning) => warning !== undefined);
   const result = { ...built.result, warnings: [...warnings, ...built.result.warnings] };
   if (!plans) {

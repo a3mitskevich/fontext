@@ -232,3 +232,10 @@ The older updates in #75, #81, #82 and #83 conflict with `main`. Reassess them s
 - [x] **21.10** CFF1 `rename` — synchronize the Name INDEX and Top DICT `FullName` and `FamilyName` with `name`. Test shared and absent names, malformed indexes, offsets, CID Font DICTs and both subroutine modes. fontTools reopened Nimbus Sans convert and Source Han Sans KR subset as SFNT and WOFF2 with matching names, outlines and advances.
 - [x] **21.11** Indexed `keepTables` — unsplit binary convert preserves every glyph ID, including unmapped glyphs, for `SVG `, `morx`, `kerx` and paired `EBDT`/`EBLC`. Cover companion tables, conflicts and WOFF2 round trips. Reject subset, icon, split, axes and transforms.
 - [x] **21.12** Axis defaults — `"default"`, `"*": "default"`, `unpinned-axes` and `report.axes`. Keep `notdefOutline` by default in `outline-render`, support `ignoreControls` for missing characters, drop `STAT` and its exclusive names when all axes are pinned.
+
+## Phase 22 — Combining TrueType fonts
+
+- [x] **22.1** `mergeFonts(first, second)` — combine two complete or subsetted glyf TTFs. Preserve the first font's mappings, metrics and axes. Scale the static second font to the same units per em.
+- [x] **22.2** Optional `donor` for `subset` — fill missing characters using the same merge operation and independent donor axis settings. Keep the ordinary subset when the first font covers the request.
+
+See [Combining TrueType fonts](README.md#combining-truetype-fonts) for limitations. Icon-specific selection and duplicate rejection remain in 20.9.
