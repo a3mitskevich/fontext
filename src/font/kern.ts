@@ -158,20 +158,26 @@ function writeKern(pairs: readonly KernPair[]): Uint8Array {
   return out;
 }
 
-/**
- * The kern table of a subset font: the non-zero pairs whose glyphs are both matched, renumbered.
- * Pairs of glyphs the subset dropped are left out as they should be; whatever else is left out
- * is counted in `loss`.
- */
-export function subsetKern(kern: Uint8Array, glyphs: GlyphMatch): SubsetKern {
-  const { values, skippedSubtables, isApple } = readKerning(kern);
-  const kerned = [...values]
+/** Non-zero horizontal pairs, clamped to the signed 16-bit range of kern and GPOS. */
+export function kernPairs({ values }: Kerning): KernPair[] {
+  return [...values]
     .map(([key, value]) => ({
       left: Math.floor(key / GLYPH_RANGE),
       right: key % GLYPH_RANGE,
       value: clampInt16(value),
     }))
     .filter(({ value }) => value !== 0);
+}
+
+/**
+ * The kern table of a subset font: the non-zero pairs whose glyphs are both matched, renumbered.
+ * Pairs of glyphs the subset dropped are left out as they should be; whatever else is left out
+ * is counted in `loss`.
+ */
+export function subsetKern(kern: Uint8Array, glyphs: GlyphMatch): SubsetKern {
+  const kerning = readKerning(kern);
+  const { skippedSubtables, isApple } = kerning;
+  const kerned = kernPairs(kerning);
   const pairs = kerned
     .flatMap(({ left, right, value }): KernPair[] => {
       const newLeft = glyphs.map.get(left);

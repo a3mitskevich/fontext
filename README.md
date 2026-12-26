@@ -572,6 +572,8 @@ const { ttf } = await extract(combined, {
 
 Merging keeps both glyph stores, including unmapped components and layout targets.
 It rebuilds composite references and the applicable GSUB, GPOS and GDEF rules.
+When one font adds a script or language, the other font's default rules still apply
+to its own glyphs.
 The result can be large. Cache it by both inputs **in order** if several selections share the pair.
 
 For a single selection, pass `donor: { input, axes? }` to the subset engine. This includes only
@@ -591,16 +593,22 @@ const { woff2, warnings } = await extract(latinTtf, {
 - When the primary covers the request, the subset is byte-identical to one made without `donor`.
   Only a missing code point triggers a lookup in the second font. `ignoreControls` applies to that lookup.
 - `missing-characters` reports characters absent from both fonts. Losing a requested, available
-  character during the merge or subsequent subset rejects the call. Size and axis reports refer to
-  the primary input. A user `transform` runs on the combined subset, once per output including chunks.
+  character during the merge or subsequent subset rejects the call. When the fonts are merged,
+  this check also covers requested ligatures that formed entirely in one source.
+  Size and axis reports refer to the primary input. A user `transform` runs on the combined
+  subset, once per output including chunks.
 - Both operations require individual, uncompressed TTFs with `glyf` outlines for merging.
   The first may be static or variable. The second must be static at merge time. For a variable
   second font, pin every axis explicitly with [convert](#variable-fonts) before `mergeFonts`,
   or supply `donor.axes`. Omit `donor.axes` for a static font. The combined glyph limit is 65,535.
 - CFF, collections, color glyphs, embedded bitmap strikes and AAT substitution tables are unsupported.
-  The first font owns the TrueType hint program and legacy `kern` table. Instructions from the second
-  font are discarded because they refer to its own hint program. Use GPOS for kerning in that font.
+  The first font supplies the TrueType hint program, `MATH` and legacy `kern` tables.
+  Instructions from the second font are discarded because they refer to its own hint program.
   Custom tables may be lost.
+- Use GPOS for kerning in the second font. If only the second font provides GPOS kerning,
+  the merge also copies the first font's horizontal format 0 pairs into GPOS so they stay
+  active. Other legacy kerning may be ignored by renderers. The subset engine reports
+  unsupported legacy subtables in a `legacy-kern` warning.
 - Selection is by code point. A shared character keeps the same source in every language.
   Substitutions and mark positioning spanning glyphs from different fonts may not work.
   Verify representative words and combining marks with the intended renderer.
