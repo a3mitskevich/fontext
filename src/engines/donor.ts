@@ -93,30 +93,50 @@ export function checkSelection(
   }
 }
 
-/** Trace ligatures whose letters all come from this input, at the selected axes. */
+/** Check ownership after normalization too. HarfBuzz can form Á without a nominal acute. */
 async function formedLigatures(
   texts: readonly string[],
-  points: ReadonlySet<number>,
+  owned: ReadonlySet<number>,
+  requestedPoints: ReadonlySet<number>,
   source: SourceFont,
   original: OpenedFont,
   inputs: Set<number>,
-): Promise<string[]> {
-  const own = texts.filter((text) =>
-    [...text].every((char, index, chars) => {
+  primary?: OpenedFont,
+): Promise<Set<string>> {
+  const result = new Set<string>();
+  if (texts.length === 0) {
+    return result;
+  }
+  const font = Object.keys(source.axes).length > 0 ? await createFont(source.content) : original;
+  const intermediate = (cp: number) => !requestedPoints.has(cp) && original.glyphForCodePoint(cp);
+  // A decomposition can cross the font boundary even if the literal text is one code point.
+  const supplies = (cp: number) =>
+    owned.has(cp) || (intermediate(cp) && !primary?.glyphForCodePoint(cp));
+  for (const text of texts) {
+    const own = [...text].every((char, index, chars) => {
       const cp = Number(char.codePointAt(0));
       return (
-        points.has(cp) ||
+        owned.has(cp) ||
         (index > 0 &&
           isVariationSelector(cp) &&
           original.variationGlyph(Number(chars[index - 1].codePointAt(0)), cp))
       );
-    }),
-  );
-  if (own.length === 0) {
-    return [];
+    });
+    const trace = font.traceLigature(text);
+    const normalized =
+      trace.formed && trace.normalized.length > 0 && trace.normalized.every(supplies);
+    if (own || normalized) {
+      if (trace.formed) {
+        result.add(text);
+      }
+      for (const cp of trace.inputs) {
+        if (intermediate(cp)) {
+          inputs.add(cp);
+        }
+      }
+    }
   }
-  const font = Object.keys(source.axes).length > 0 ? await createFont(source.content) : original;
-  return own.filter((text) => font.traceLigature(text, inputs));
+  return result;
 }
 
 /** Keep the original glyph IDs for legacy kerning. Otherwise reduce the primary before merging. */
@@ -176,28 +196,27 @@ export async function addDonor(
   }
   const font = await createFont(input);
   const extra = new Set(missing.filter((cp) => font.glyphForCodePoint(cp)));
-  if (extra.size === 0) {
-    return { ...primary, available };
-  }
-
-  assertMergeInput(primary.input, "primary");
   const { ligatures = [] } = selection;
   const inputs = new Set<number>();
-  const formed = new Set([
-    ...(await formedLigatures(ligatures, available, primary, first, inputs)),
-    ...(await formedLigatures(ligatures, extra, second, font, inputs)),
-  ]);
+  const formed = await formedLigatures(ligatures, available, points, primary, first, inputs);
+  const gaps = new Set(ligatures.length > 0 ? missing : []);
+  const candidates = ligatures.filter(
+    (text) => !formed.has(text) && [...text].some((char) => gaps.has(Number(char.codePointAt(0)))),
+  );
+  const added = await formedLigatures(candidates, extra, points, second, font, inputs, first);
   // HarfBuzz can compose letters before GSUB, even partway if the font lacks the full composition.
   // Keep the intermediate mappings until the final subset selects the actual layout glyphs.
   for (const cp of inputs) {
-    if (!points.has(cp)) {
-      if (first.glyphForCodePoint(cp)) {
-        points.add(cp);
-      } else if (font.glyphForCodePoint(cp)) {
-        extra.add(cp);
-      }
+    if (first.glyphForCodePoint(cp)) {
+      points.add(cp);
+    } else {
+      extra.add(cp);
     }
   }
+  if (extra.size === 0) {
+    return { ...primary, available };
+  }
+  assertMergeInput(primary.input, "primary");
   // Exclude unwanted kerning before merging so it cannot change how the primary kerns.
   // Keep GSUB intact until the final pass checks the requested ligatures.
   const supplement = await hbSubset(second.content, {
@@ -226,7 +245,7 @@ export async function addDonor(
     ...primary,
     content,
     available,
-    formed,
+    formed: new Set([...formed, ...added]),
     sequences: variationSequences([characters, ...ligatures], first, font),
     donorGpos: !Object.hasOwn(primary.inputTables, "GPOS") && Boolean(sfntTable(content, "GPOS")),
     mergeWarnings: kernLoss ? kernLossWarnings(kernLoss) : warnings,

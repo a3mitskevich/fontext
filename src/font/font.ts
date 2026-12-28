@@ -57,8 +57,12 @@ export interface Font {
 /** Additional queries for the subset engine, separate from the public browser Font interface. */
 export interface OpenedFont extends Font {
   variationGlyph: (base: number, selector: number) => number | undefined;
-  /** Collect Unicode inputs used during normalization and report whether one real glyph forms. */
-  traceLigature: (text: string, inputs: Set<number>) => boolean;
+  /** Collect intermediate mappings and the Unicode buffer immediately before glyph layout. */
+  traceLigature: (text: string) => {
+    formed: boolean;
+    inputs: ReadonlySet<number>;
+    normalized: readonly number[];
+  };
 }
 
 type HarfBuzz = typeof HarfBuzzModule;
@@ -69,7 +73,7 @@ type HbFeature = InstanceType<HarfBuzz["Feature"]>;
 
 interface Tracer {
   readonly buffer: HbBuffer;
-  target?: { type: HarfBuzzModule.BufferContentType; values: Set<number> };
+  target?: { type: HarfBuzzModule.BufferContentType; values: Set<number>; normalized?: number[] };
 }
 
 /**
@@ -84,8 +88,12 @@ function createTracer(hb: HarfBuzz): Tracer {
   created.buffer.setMessageFunc((buffer) => {
     const { target } = created;
     if (target && buffer.getContentType() === target.type) {
+      if (target.normalized) {
+        target.normalized.length = 0;
+      }
       for (const { codepoint } of buffer.getGlyphInfos()) {
         target.values.add(codepoint);
+        target.normalized?.push(codepoint);
       }
     }
     // Returning false would skip the lookup the message announces
@@ -101,13 +109,14 @@ function traceLayout(
   text: string,
   type: HarfBuzzModule.BufferContentType,
   values: Set<number>,
+  normalized?: number[],
 ) {
   tracer ??= createTracer(hb);
   const { buffer } = tracer;
   buffer.clearContents();
   buffer.addText(text);
   buffer.guessSegmentProperties();
-  tracer.target = { type, values };
+  tracer.target = { type, values, normalized };
   try {
     hb.shape(font, buffer);
   } finally {
@@ -236,8 +245,12 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
       traceLayout(hb, font, text, hb.BufferContentType.GLYPHS, glyphs);
       return [...glyphs].toSorted((a, b) => a - b);
     },
-    traceLigature: (text, inputs) =>
-      traceLayout(hb, font, text, hb.BufferContentType.UNICODE, inputs),
+    traceLigature(text) {
+      const inputs = new Set<number>();
+      const normalized: number[] = [];
+      const formed = traceLayout(hb, font, text, hb.BufferContentType.UNICODE, inputs, normalized);
+      return { formed, inputs, normalized };
+    },
     ligatures: () => (ligatures ??= readLigatures(tableOf(face, "GSUB"))),
     gsubFeatures: () => [...new Set(face.getTableFeatureTags("GSUB"))],
     svgPath: (glyph) => toSvgPath(font.glyphToJson(glyph)),

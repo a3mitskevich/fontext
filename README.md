@@ -614,8 +614,10 @@ const { woff2, warnings } = await extract(latinTtf, {
   this check also covers requested ligatures that formed entirely in one source and
   Unicode variation sequences in `characters` or `ligatures` supported by the font
   supplying the base character.
-  A subset selected by `ligatures` can also map characters HarfBuzz composes before
-  applying GSUB, such as `Á` for `"A\u0301"`.
+  A subset selected by `ligatures` can also map characters HarfBuzz uses during
+  Unicode normalization before GSUB. For example, `"A\u0301"` can select `Á` even if
+  the font has no separate acute accent. Conversely, `"Á"` can select `A` and the
+  combining accent when a substitution joins them. This applies to either input.
   Size and axis reports refer to the primary input. A user `transform` runs on the combined
   subset, once per output including chunks.
 - Both operations require individual, uncompressed TTFs with `glyf` outlines for merging.
