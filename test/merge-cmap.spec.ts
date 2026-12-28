@@ -22,7 +22,54 @@ function manyToOne(input: Buffer, glyph: number) {
   );
 }
 
+function legacyEncoding(format: number, platform: number, encoding: number) {
+  const directory = words([0, 1, platform, encoding, 0, 12]);
+  const bmpCode = platform === 3 ? 0xf0_41 : 65;
+  const cp = format === 12 ? 0x2_00_01 : bmpCode;
+  // Map just one character to the scripts fixture's A, plus the BMP sentinel in format 4.
+  const bmp = [4, 32, 0, 4, 4, 1, 0, cp, 0xff_ff, 0, cp, 0xff_ff, (6 - cp) & 0xff_ff, 1, 0, 0];
+  const full = [12, 0, 0, 28, 0, 0, 0, 1, 2, 1, 2, 1, 0, 6];
+  const cmap = Buffer.concat([directory, words(format === 4 ? bmp : full)]);
+  const input = withTable(withTable(scriptsFont, "kern", null), "cmap", cmap);
+  return { input, cp };
+}
+
 describe("merged Unicode encodings", () => {
+  it.each([
+    [4, 0, 0],
+    [4, 0, 1],
+    [4, 0, 2],
+    [4, 3, 0],
+    [12, 0, 6],
+  ])(
+    "keeps format %i under platform %i encoding %i through donor selection",
+    async (format, platform, encoding) => {
+      const { mergeFonts } = await importFontext();
+      const { input, cp } = legacyEncoding(format, platform, encoding);
+      const reference = await openFont(input);
+      expect(reference.glyphForCodePoint(cp)).toBe(6);
+      const character = String.fromCodePoint(cp);
+      const plain = await extract(input, { ...options, characters: character });
+      expect(plain.meta.map(({ name }) => name)).toEqual([character]);
+      const characters = `${character}b`;
+      for (const [first, second] of [
+        [input, multiLookupFont],
+        [multiLookupFont, input],
+      ]) {
+        const merged = await mergeFonts(first, second);
+        const filled = await extract(first, { ...options, characters, donor: { input: second } });
+        expect.assert(filled.ttf);
+        for (const data of [merged, filled.ttf]) {
+          const font = await openFont(data);
+          const id = font.glyphForCodePoint(cp);
+          expect.assert(id);
+          expect(font.svgPath(id)).toBe(reference.svgPath(6));
+          expect(font.glyphForCodePoint(98)).toBeDefined();
+        }
+      }
+    },
+  );
+
   it("keeps every alias in a format 13 range, including the last one", async () => {
     const { mergeFonts } = await importFontext();
     const input = manyToOne(scriptsFont, 6);

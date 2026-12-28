@@ -36,7 +36,7 @@ function fullEncoding(
   return data.subarray(0, length);
 }
 
-/** HarfBuzz subsetting can drop the entire nominal map for formats 0, 6, 10 and 13.
+/** HarfBuzz subsetting can drop the entire nominal map for an unsupported encoding record.
  * Preserve the original glyph IDs and format 14 before any axis or glyph selection.
  */
 export function prepareSubsetCmap(sfnt: Uint8Array, font: Font): Uint8Array {
