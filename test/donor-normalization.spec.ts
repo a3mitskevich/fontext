@@ -32,7 +32,78 @@ function accentFont(mode: "missing mark" | "composed only" | "decomposed only") 
   return FontIo.writeSfntOtf(FontIo.writeFont(font));
 }
 
+/** Give each step its own glyph, with no composite outline to retain earlier steps by accident. */
+function compositionChain(letters: string) {
+  const font = FontIo.readFont(FontIo.readSfntOtf(scriptsFont), Ot.ListGlyphStoreFactory);
+  const { cmap } = font;
+  expect.assert(cmap);
+  cmap.unicode.clear();
+  const order = font.glyphs.decideOrder();
+  for (const [index, letter] of [...letters].entries()) {
+    const glyph = order.at(index + 6);
+    glyph.horizontal = { start: 0, end: 700 + index * 10 };
+    cmap.unicode.set(Number(letter.codePointAt(0)), glyph);
+  }
+  return FontIo.writeSfntOtf(FontIo.writeFont(font));
+}
+
 describe("ligatures formed through Unicode normalization", () => {
+  it.each([
+    ["A\u030a\u0301", "ÅǺ", "latin"],
+    ["α\u0313\u0300\u0345", "ἀἂᾂ", "greek"],
+  ])(
+    "keeps all composition steps for %s in both inputs and script chunks",
+    async (text, steps, script) => {
+      const letters = text + steps;
+      const chain = compositionChain(letters);
+      const source = await openFont(chain);
+      const expected = source.shape(text);
+      expect(expected).toHaveLength(1);
+      const advance = source.advanceWidth(expected[0].id);
+      expect(advance).toBe(700 + (letters.length - 1) * 10);
+      for (const [first, input] of [
+        [chain, multiLookupFont],
+        [multiLookupFont, chain],
+      ]) {
+        const result = await extract(first, {
+          ...options,
+          characters: "b",
+          ligatures: [text],
+          donor: { input },
+          split: "scripts",
+        } satisfies SubsetOption);
+        const chunk = result.chunks?.find((item) => item.script === script);
+        for (const bytes of [result.ttf, chunk?.ttf]) {
+          expect.assert(bytes);
+          const output = await openFont(bytes);
+          expect(output.codePoints).toEqual(
+            expect.arrayContaining([...letters].map((c) => c.codePointAt(0))),
+          );
+          const glyphs = output.shape(text);
+          expect(glyphs).toHaveLength(1);
+          expect(output.advanceWidth(glyphs[0].id)).toBe(advance);
+        }
+      }
+    },
+  );
+
+  it("keeps a covered selection identical and avoids expanding a literal precomposed letter", async () => {
+    const text = "A\u030a\u0301";
+    const first = compositionChain(`${text}ÅǺ`);
+    const request = { ...options, ligatures: [text] };
+    const plain = await extract(first, request);
+    expect.assert(plain.ttf);
+    const original = await openFont(plain.ttf);
+    expect(original.shape(text)).toHaveLength(1);
+    await expect(
+      extract(first, { ...request, donor: { input: Buffer.alloc(0) } }),
+    ).resolves.toStrictEqual(plain);
+    const literal = await extract(first, { ...options, ligatures: ["Ǻ"] });
+    expect.assert(literal.ttf);
+    const output = await openFont(literal.ttf);
+    expect(output.codePoints).toEqual([0x01_fa]);
+  });
+
   it.each([
     ["missing mark", "A\u0301", [65, composed]],
     ["composed only", "A\u0301", [composed]],
