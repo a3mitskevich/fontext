@@ -1,4 +1,4 @@
-import { FontIo, type Ot } from "ot-builder";
+import { FontIo, Ot } from "ot-builder";
 import * as hb from "harfbuzzjs";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { SubsetOption } from "../src";
@@ -22,6 +22,60 @@ function changeOutput(change: (font: Ot.Font) => void): void {
 }
 
 describe("mergeFonts integrity checks", () => {
+  it("preserves existing fixed-pitch exceptions until a variant introduces another width", async () => {
+    const { mergeFonts } = await importFontext();
+    const font = FontIo.readFont(FontIo.readSfntOtf(scriptsFont), Ot.ListGlyphStoreFactory);
+    const symbol = font.cmap?.unicode.get(0x03_a9);
+    const alternate = font.cmap?.unicode.get(86);
+    expect.assert(symbol);
+    expect.assert(alternate);
+    expect.assert(font.post);
+    expect.assert(font.cmap);
+    font.post.isFixedPitch = true;
+    symbol.horizontal = { start: 0, end: 1200 };
+    const first = FontIo.writeSfntOtf(FontIo.writeFont(font));
+    const same = await mergeFonts(first, first);
+    expect(Buffer.from(requiredSfntTable(same, "post")).readUInt32BE(12)).toBe(1);
+    alternate.horizontal = { start: 0, end: 900 };
+    font.cmap.vs.set(65, 0xfe_0f, alternate);
+    const input = FontIo.writeSfntOtf(FontIo.writeFont(font));
+    const varied = await mergeFonts(first, input);
+    expect(Buffer.from(requiredSfntTable(varied, "post")).readUInt32BE(12)).toBe(0);
+  });
+
+  it.each([
+    [600, 1],
+    [900, 0],
+  ] as const)("updates fixed pitch for a donor with a %i-unit advance", async (width, expected) => {
+    const { mergeFonts } = await importFontext();
+    const primary = FontIo.readSfntOtf(Buffer.from(scriptsFont));
+    const post = primary.tables.get("post");
+    expect.assert(post);
+    post.writeUInt32BE(1, 12);
+    const first = FontIo.writeSfntOtf(primary);
+    const donor = FontIo.readFont(FontIo.readSfntOtf(multiLookupFont), Ot.ListGlyphStoreFactory);
+    const b = donor.cmap?.unicode.get(98);
+    expect.assert(b);
+    b.horizontal = { start: 0, end: width };
+    const input = FontIo.writeSfntOtf(FontIo.writeFont(donor));
+    const filled = await extract(first, {
+      engine: "subset",
+      fontName: "Pitch",
+      formats: ["ttf"],
+      characters: "Ab\u0301",
+      donor: { input },
+    });
+    expect.assert(filled.ttf);
+    for (const data of [await mergeFonts(first, input), filled.ttf]) {
+      const font = await openFont(data);
+      const upper = Number(font.glyphForCodePoint(65));
+      const lower = Number(font.glyphForCodePoint(98));
+      expect(font.advanceWidth(upper)).toBe(600);
+      expect(font.advanceWidth(lower)).toBe(width);
+      expect(Buffer.from(requiredSfntTable(data, "post")).readUInt32BE(12)).toBe(expected);
+    }
+  });
+
   it("keeps the decoded font type independent of ot-builder's internal glyph store", () => {
     // Inferring ListStore breaks declaration emit with a symlinked node_modules (TS2883).
     expectTypeOf<ReturnType<typeof readUnicodeFont>["glyphs"]>().toEqualTypeOf<Ot.Font["glyphs"]>();

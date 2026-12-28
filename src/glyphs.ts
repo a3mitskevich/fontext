@@ -1,6 +1,6 @@
 import { decodeWoff2 } from "./woff2";
 import { toSfnt } from "./font/container";
-import { openFont, type Font } from "./font/font";
+import { openFont, type OpenedFont } from "./font/font";
 import { assertMissingCodePointsOptions, missingCodePoints } from "./core";
 import { toBuffer } from "./input";
 import type { FontInput, MissingCodePointsOptions } from "./types";
@@ -13,7 +13,7 @@ export {
 } from "./core";
 
 /** Opens a TrueType, OpenType, WOFF or WOFF2 font; font collections are rejected. */
-export async function createFont(content: Uint8Array): Promise<Font> {
+export async function createFont(content: Uint8Array): Promise<OpenedFont> {
   return openFont(await toSfnt(content, decodeWoff2));
 }
 

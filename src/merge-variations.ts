@@ -68,10 +68,19 @@ export function preserveFeatures<L>(primary: Layout<L>, donor: Layout<L>) {
     if (!variations?.length) {
       return;
     }
+    // FeatureTableSubstitution records must follow the final FeatureList indices.
+    // The writer stably sorts that list by tag but emits the Map in insertion order.
+    const ordered = merged.features.toSorted((a, b) => {
+      if (a.tag === b.tag) {
+        return 0;
+      }
+      return a.tag < b.tag ? -1 : 1;
+    });
     merged.featureVariations = variations.map(({ conditions, substitutions }) => {
       const replacements = new Map<Feature<L>, Feature<L>>();
-      for (const [feature, originals] of sources) {
-        if (originals.some((source) => substitutions.has(source))) {
+      for (const feature of ordered) {
+        const originals = sources.get(feature);
+        if (originals?.some((source) => substitutions.has(source))) {
           const alternates = originals.map((source) => substitutions.get(source) ?? source);
           const lookups = alternates.flatMap((source) => source.lookups);
           const extra = feature.lookups.filter((lookup) => donorLookups.has(lookup));

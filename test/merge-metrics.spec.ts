@@ -156,6 +156,22 @@ function highEmFont() {
 }
 
 describe("TrueType limits", () => {
+  it("rejects an overflowing OS/2 average even when every scaled advance fits uint16", async () => {
+    const { mergeFonts } = await importFontext();
+    const { ttf } = await extract(highEmFont(), { ...options, characters: "A" });
+    expect.assert(ttf);
+    const donor = FontIo.readFont(FontIo.readSfntOtf(multiLookupFont), Ot.ListGlyphStoreFactory);
+    for (const glyph of donor.glyphs.decideOrder()) {
+      glyph.horizontal = { start: 0, end: 3000 };
+    }
+    // At 16,384 UPM each 3,000-unit advance becomes 49,152.
+    const input = FontIo.writeSfntOtf(FontIo.writeFont(donor));
+    await expect(mergeFonts(ttf, input)).rejects.toThrow("OS/2 xAvgCharWidth");
+    await expect(
+      extract(ttf, { ...options, characters: "Abcde", donor: { input } }),
+    ).rejects.toThrow("OS/2 xAvgCharWidth");
+  });
+
   it.each([
     [100, 2200, "outline bounds"],
     [-1200, 1200, "coordinate delta"],

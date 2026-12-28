@@ -100,9 +100,7 @@ export async function extractSubset(
 
   const primary = await loadSource(content, option.axes);
   const selection: SubsetSelection = { codePoints, ligatures };
-  const source: SubsetSource = option.donor
-    ? await addDonor(primary, selection, option.donor, optimization, option.ignoreControls)
-    : primary;
+  const source = await addDonor(primary, selection, option, optimization);
   // Planned first, so a ligature of two scripts rejects before anything is subset
   const plans = option.split ? await planSplit(source.content, selection) : undefined;
   const built = await buildSubset(source, selection, option, optimization);

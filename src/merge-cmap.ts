@@ -185,3 +185,42 @@ export function readUnicodeFont(
   }
   return font;
 }
+
+function* mappedGlyphs(cmap: Ot.Cmap.Table, exclude?: Ot.Cmap.Table) {
+  for (const [cp, glyph] of cmap.unicode.entries()) {
+    if (!exclude?.unicode.get(cp)) {
+      yield glyph;
+    }
+  }
+  for (const [cp, selector, glyph] of cmap.vs.entries()) {
+    if (!exclude?.vs.get(cp, selector)) {
+      yield glyph;
+    }
+  }
+}
+
+/** Only a new spacing width can invalidate the primary's post.isFixedPitch flag.
+ * Some monospaced fonts already include exceptions such as double-width symbols.
+ */
+export function updateFixedPitch(primary: Ot.Font, donor: Ot.Font, { Ops }: typeof Ot.Var): void {
+  if (!primary.post?.isFixedPitch || !primary.cmap || !donor.cmap) {
+    return;
+  }
+  const widths = new Set<Ot.Var.Value>();
+  for (const { horizontal } of mappedGlyphs(primary.cmap)) {
+    const advance = Ops.minus(horizontal.end, horizontal.start);
+    if (!Ops.isZero(advance)) {
+      widths.add(Ops.isConstant(advance) ? Ops.originOf(advance) : advance);
+    }
+  }
+  for (const { horizontal } of mappedGlyphs(donor.cmap, primary.cmap)) {
+    const advance = Ops.originOf(Ops.minus(horizontal.end, horizontal.start));
+    if (advance && !widths.has(advance)) {
+      if (widths.size > 0) {
+        primary.post.isFixedPitch = false;
+        return;
+      }
+      widths.add(advance);
+    }
+  }
+}

@@ -602,7 +602,9 @@ const { woff2, warnings } = await extract(latinTtf, {
   Only a missing code point triggers a lookup in the second font. `ignoreControls` applies to that lookup.
 - `missing-characters` reports characters absent from both fonts. Losing a requested, available
   character during the merge or subsequent subset rejects the call. When the fonts are merged,
-  this check also covers requested ligatures that formed entirely in one source.
+  this check also covers requested ligatures that formed entirely in one source and
+  Unicode variation sequences in `characters` or `ligatures` supported by the font
+  supplying the base character.
   Size and axis reports refer to the primary input. A user `transform` runs on the combined
   subset, once per output including chunks.
 - Both operations require individual, uncompressed TTFs with `glyf` outlines for merging.
@@ -611,7 +613,9 @@ const { woff2, warnings } = await extract(latinTtf, {
   second font, pin every axis explicitly with [convert](#variable-fonts) before `mergeFonts`,
   or supply `donor.axes`. Omit `donor.axes` for a static font. The combined glyph limit is 65,535.
   The merge rejects outlines, metrics or layout coordinates that exceed TrueType limits after
-  scaling to the first font's units per em. If the first font has vertical metrics, the merge
+  scaling to the first font's units per em, including an average nonzero advance above
+  32,767 in `OS/2`. If a donor mapping introduces a different nonzero advance, the merge
+  clears the primary's `post.isFixedPitch` flag. If the first font has vertical metrics, the merge
   uses the donor's vertical advances or, when absent, its typographic line height.
 - `mergeFonts` scales ligature caret positions and GPOS adjustments in font units.
   Pixel corrections for specific sizes stay in pixels. HarfBuzz subsetting can discard
