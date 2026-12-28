@@ -1,8 +1,7 @@
 import type { Axes, TableSizes } from "../types";
 import { toSfnt } from "../font/container";
 import { openFont, type VariationAxis } from "../font/font";
-import { MalformedFontError } from "../font/reader";
-import { emptyTruncatedTables, sfntTable, withTable } from "../font/sfnt";
+import { emptyTruncatedTables, omitTruncatedMetadata, sfntTable, withTable } from "../font/sfnt";
 import { prepareSubsetCmap } from "../merge-cmap";
 import { expandLegacyOs2, LEGACY_OS2_LENGTH } from "../merge-metrics";
 import { decodeWoff2 } from "../woff2";
@@ -57,20 +56,7 @@ function upgradeLegacyStat(sfnt: Uint8Array): Uint8Array {
       upgraded.writeUInt32BE(offset + 2, field);
     }
   }
-  return withTable(sfnt, "STAT", upgraded);
-}
-
-function prepareStat(sfnt: Uint8Array): Uint8Array {
-  try {
-    return upgradeLegacyStat(sfnt);
-  } catch (error) {
-    // Glyph tables have already been checked. An optional record can still be truncated.
-    // Leave it to HarfBuzz and the legacy kern warning if repacking would fail.
-    if (error instanceof MalformedFontError) {
-      return sfnt;
-    }
-    throw error;
-  }
+  return withTable(emptyTruncatedTables(sfnt), "STAT", upgraded);
 }
 
 /** Reads the input once: WOFF and WOFF2 are decompressed, a variable font instanced. */
@@ -79,14 +65,14 @@ export async function loadSource(input: Buffer, axes: Axes | undefined): Promise
   const font = await openFont(sfnt);
   const { axes: inputAxes } = font;
   const inputTables = tableSizes(sfnt);
-  let mapped = prepareSubsetCmap(sfnt, font);
+  let mapped = prepareSubsetCmap(omitTruncatedMetadata(sfnt), font);
   if (inputTables["OS/2"] === LEGACY_OS2_LENGTH) {
     const os2 = expandLegacyOs2(sfntTable(sfnt, "OS/2"), sfntTable(sfnt, "hhea"));
     if (os2) {
       mapped = withTable(emptyTruncatedTables(mapped), "OS/2", os2);
     }
   }
-  const source = inputTables.STAT ? prepareStat(mapped) : mapped;
+  const source = inputTables.STAT ? upgradeLegacyStat(mapped) : mapped;
   const isInstanced = axes !== undefined && Object.keys(axes).length > 0;
   const instanceAxes = isInstanced ? resolveAxes(inputAxes, axes) : {};
   return {

@@ -3,7 +3,7 @@ import { FontIo } from "ot-builder";
 import { describe, expect, it } from "vitest";
 import type { MinifyOption, SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
-import { requiredSfntTable, withTable } from "../src/font/sfnt";
+import { requiredSfntTable, sfntTable, withTable } from "../src/font/sfnt";
 import { withPairValues } from "./merge-fixtures";
 import { advance } from "./merge-shaping";
 import { extract, importFontext, multiLookupFont, scriptsFont, variableFont } from "./setup";
@@ -77,6 +77,32 @@ describe("legacy OS/2 version 0", () => {
 });
 
 describe("merged shaping and style metadata", () => {
+  it.each([
+    ["meta", undefined],
+    ["gasp", undefined],
+    ["post", 32],
+    ["STAT", undefined],
+    ["VDMX", undefined],
+  ] as const)(
+    "omits an unreadable %s record when merging either input and restores a required post",
+    async (tag, length) => {
+      const { mergeFonts } = await importFontext();
+      const damaged = withRecordPastEnd(scriptsFont, tag);
+      const before = Buffer.from(damaged);
+      for (const data of [
+        await mergeFonts(damaged, multiLookupFont),
+        await mergeFonts(multiLookupFont, damaged),
+        await fill(damaged, multiLookupFont),
+      ]) {
+        expect(requiredSfntTable(data, "post")).toHaveLength(32);
+        expect(sfntTable(data, tag)?.length).toBe(length);
+        const font = await openFont(data);
+        expect(font.codePoints).toEqual(expect.arrayContaining([65, 86, 98]));
+      }
+      expect(damaged).toEqual(before);
+    },
+  );
+
   it.each([
     ["pairs", 0, 1720, 1720],
     ["classes", 0, 1720, 1800],
@@ -169,10 +195,47 @@ describe("merged shaping and style metadata", () => {
   ])(
     "keeps the legacy kern warning with STAT 1.0 for $characters",
     async ({ characters, donor }) => {
-      const damaged = withRecordPastEnd(legacyStat().input, "kern");
+      const { original, input } = legacyStat();
+      const damaged = withRecordPastEnd(input, "kern");
       const result = await extract(damaged, { ...options, characters, donor });
       expect(result.warnings.map(({ code }) => code)).toEqual(["legacy-kern"]);
       expect(result.meta.map(({ name }) => name)).toEqual([...characters]);
+      expect.assert(result.ttf);
+      expect(requiredSfntTable(result.ttf, "STAT")).toEqual(original);
+      expect(new hb.Face(new hb.Blob(result.ttf), 0).getName(259, "en")).toBe("Bold");
+    },
+  );
+
+  it.each([
+    ["kern", ["legacy-kern"]],
+    ["DSIG", []],
+    ["STAT", []],
+    ["post", []],
+    ["hdmx", []],
+    ["MATH", []],
+  ] as const)(
+    "pins either input with a legacy STAT and an unreadable %s record",
+    async (tag, warnings) => {
+      const damaged = withRecordPastEnd(legacyStat().input, tag);
+      const axes = { wght: 900, "*": "default" } as const;
+      const primary = await extract(damaged, {
+        ...options,
+        characters: "AVb",
+        axes,
+        donor: { input: multiLookupFont },
+      });
+      expect(primary.warnings.map(({ code }) => code)).toEqual(warnings);
+      const filled = await extract(multiLookupFont, {
+        ...options,
+        characters: "AVb",
+        donor: { input: damaged, axes },
+      });
+      for (const result of [primary, filled]) {
+        expect.assert(result.ttf);
+        expect(advance(result.ttf, "A")).toBe(700);
+        expect(advance(result.ttf, "b")).toBe(600);
+        expect(result.report.tables?.output.STAT).toBeUndefined();
+      }
     },
   );
 
