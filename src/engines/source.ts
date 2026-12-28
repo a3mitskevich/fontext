@@ -3,6 +3,7 @@ import { toSfnt } from "../font/container";
 import { openFont, type VariationAxis } from "../font/font";
 import { MalformedFontError } from "../font/reader";
 import { sfntTable, withTable } from "../font/sfnt";
+import { prepareSubsetCmap } from "../merge-cmap";
 import { decodeWoff2 } from "../woff2";
 import type { InstanceAxes } from "./hb-subset";
 import { instanceFont, resolveAxes } from "./instance";
@@ -74,9 +75,11 @@ function prepareStat(sfnt: Uint8Array): Uint8Array {
 /** Reads the input once: WOFF and WOFF2 are decompressed, a variable font instanced. */
 export async function loadSource(input: Buffer, axes: Axes | undefined): Promise<SourceFont> {
   const sfnt = await toSfnt(input, decodeWoff2);
-  const { axes: inputAxes } = await openFont(sfnt);
+  const font = await openFont(sfnt);
+  const { axes: inputAxes } = font;
   const inputTables = tableSizes(sfnt);
-  const source = inputTables.STAT ? prepareStat(sfnt) : sfnt;
+  const mapped = prepareSubsetCmap(sfnt, font);
+  const source = inputTables.STAT ? prepareStat(mapped) : mapped;
   const isInstanced = axes !== undefined && Object.keys(axes).length > 0;
   const instanceAxes = isInstanced ? resolveAxes(inputAxes, axes) : {};
   return {
