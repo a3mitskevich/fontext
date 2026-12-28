@@ -172,7 +172,7 @@ async function combine(
   await restoreCaretValues(addition, other, Ot.Var);
   useUnicodeMap(basis, first, original);
   useUnicodeMap(addition, second, other);
-  prepareGlyphClasses(basis, addition, original, other, Ot.Gdef);
+  prepareGlyphClasses(basis, addition, original, other, Ot);
   // Instructions from a different font can reference incompatible fpgm, prep and cvt programs.
   for (const glyph of addition.glyphs.decideOrder()) {
     glyph.hints = null;
@@ -193,7 +193,7 @@ async function combine(
     normalizeOrigins(addition, Ot);
   }
   checkScaledGlyphs(addition, Boolean(basis.vhea), Ot);
-  const kernLoss = prepareLayout(basis, addition, original.tables.get("kern"), Ot.Gpos);
+  const kernLoss = prepareLayout(basis, addition, original.tables.get("kern"), Ot);
   const restoreGsub = preserveFeatures(basis.gsub, addition.gsub);
   const restoreGpos = preserveFeatures(basis.gpos, addition.gpos);
   CliProc.mergeFonts(basis, addition, Ot.ListGlyphStoreFactory, { preferOverride: false });

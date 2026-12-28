@@ -4,7 +4,7 @@ import type { SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
 import { requiredSfntTable, sfntTable, withTable } from "../src/font/sfnt";
 import { glyphCount } from "../src/font/tables";
-import { withGposKern } from "./merge-fixtures";
+import { withGposKern, withRtlPairs } from "./merge-fixtures";
 import {
   cffFont,
   extract,
@@ -116,18 +116,43 @@ describe("mergeFonts", () => {
     }
   });
 
+  it("applies legacy kerning in visual order for both directions and script chunks", async () => {
+    const { mergeFonts } = await importFontext();
+    const first = withRtlPairs(scriptsFont);
+    const input = withGposKern(multiLookupFont);
+    const merged = await mergeFonts(first, input);
+    const filled = await extract(first, {
+      ...options,
+      characters: "AVbcאבاد",
+      donor: { input },
+      split: "scripts",
+    } satisfies SubsetOption);
+    for (const [script, pair, reverse] of [
+      ["latin", "AV", "VA"],
+      ["hebrew", "בא", "אב"],
+      ["arabic", "دا", "اد"],
+    ]) {
+      const chunk = filled.chunks?.find((item) => item.script === script);
+      for (const data of [merged, filled.ttf as Buffer, chunk?.ttf as Buffer]) {
+        expect(advance(data, pair)).toBe(1120);
+        expect(advance(data, reverse)).toBe(1200);
+      }
+    }
+  });
+
   it("keeps legacy pairs active alongside the donor's GPOS pairs", async () => {
     const { mergeFonts } = await importFontext();
     const input = withGposKern(multiLookupFont);
     const merged = await mergeFonts(scriptsFont, input);
     const donor = await extract(scriptsFont, {
       ...options,
-      characters: "AVbc",
+      characters: "AVbc\u0301",
       donor: { input },
     });
     expect(readKernPairs(merged)).toEqual(readKernPairs(scriptsFont));
-    for (const bytes of [merged, donor.ttf as Buffer, await subset(merged, "AVbc")]) {
+    for (const bytes of [merged, donor.ttf as Buffer, await subset(merged, "AVbc\u0301")]) {
       expect(advance(bytes, "AV")).toBe(1120);
+      expect(advance(bytes, "A\u0301V")).toBe(1120);
       expect(advance(bytes, "bc")).toBe(1150);
       expect(advance(bytes, "AV", "tr")).toBe(1120);
       expect(advance(bytes, "bc", "tr")).toBe(1150);

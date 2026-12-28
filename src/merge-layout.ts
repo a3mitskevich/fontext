@@ -1,6 +1,8 @@
 import type { Data, Ot } from "ot-builder";
 import { type KernLoss, type KernPair, kernPairs, readKerning } from "./font/kern";
 import { MalformedFontError } from "./font/reader";
+import { marksForKerning } from "./merge-classes";
+import { scriptsOf } from "./scripts";
 
 type Layout<L> = Data.Maybe<Ot.GsubGpos.TableT<L>>;
 
@@ -67,44 +69,119 @@ function alignScripts<L>(first: Layout<L>, second: Layout<L>): void {
 
 const hasKern = (font: Ot.Font) => font.gpos?.features.some(({ tag }) => tag === "kern");
 
-/**
- * Shapers stop using the legacy kern table when GPOS supplies kerning. Make the primary's
- * horizontal pairs part of that feature, restricted to the primary glyphs.
- */
-function addLegacyPairs(primary: Ot.Font, pairs: KernPair[], Gpos: typeof Ot.Gpos): void {
+// OpenType tags of scripts with a right-to-left horizontal direction in HarfBuzz.
+// https://github.com/harfbuzz/harfbuzz/blob/main/src/hb-common.cc#L520
+const rtlTags = new Map([
+  ["adlam", "adlm"],
+  ["arabic", "arab"],
+  ["avestan", "avst"],
+  ["chorasmian", "chrs"],
+  ["cypriot", "cprt"],
+  ["elymaic", "elym"],
+  ["garay", "gara"],
+  ["hanifi_rohingya", "rohg"],
+  ["hatran", "hatr"],
+  ["hebrew", "hebr"],
+  ["imperial_aramaic", "armi"],
+  ["inscriptional_pahlavi", "phli"],
+  ["inscriptional_parthian", "prti"],
+  ["kharoshthi", "khar"],
+  ["lydian", "lydi"],
+  ["mandaic", "mand"],
+  ["manichaean", "mani"],
+  ["mende_kikakui", "mend"],
+  ["meroitic_cursive", "merc"],
+  ["meroitic_hieroglyphs", "mero"],
+  ["nabataean", "nbat"],
+  ["nko", "nko "],
+  ["old_north_arabian", "narb"],
+  ["old_sogdian", "sogo"],
+  ["old_south_arabian", "sarb"],
+  ["old_turkic", "orkh"],
+  ["old_uyghur", "ougr"],
+  ["palmyrene", "palm"],
+  ["phoenician", "phnx"],
+  ["psalter_pahlavi", "phlp"],
+  ["samaritan", "samr"],
+  ["sidetic", "sidt"],
+  ["sogdian", "sogd"],
+  ["syriac", "syrc"],
+  ["thaana", "thaa"],
+  ["yezidi", "yezi"],
+]);
+
+/** Legacy pairs are in visual order. PairPos matches the logical order of the run. */
+function legacyFeature(
+  primary: Ot.Font,
+  pairs: KernPair[],
+  marks: Set<Ot.Glyph>,
+  rtl: boolean,
+  Gpos: typeof Ot.Gpos,
+) {
+  const lookup = new Gpos.Pair();
+  lookup.ignoreGlyphs = marks;
+  const order = primary.glyphs.decideOrder();
+  for (const { left, right, value } of pairs) {
+    // In RTL the first glyph is on the right, so move its ink with its advance.
+    const change = { ...Gpos.ZeroAdjustment, dWidth: value, dX: rtl ? value : 0 };
+    lookup.adjustments.set(
+      [order.at(rtl ? right : left)],
+      [order.at(rtl ? left : right)],
+      [change, Gpos.ZeroAdjustment],
+    );
+  }
+  return { tag: "kern", lookups: [lookup] };
+}
+
+/** Shapers stop using the legacy kern table when GPOS supplies kerning. */
+function addLegacyPairs(
+  primary: Ot.Font,
+  secondary: Ot.Font,
+  pairs: KernPair[],
+  ot: typeof Ot,
+): void {
   if (pairs.length === 0) {
     return;
   }
-  const order = primary.glyphs.decideOrder();
-  const lookup = new Gpos.Pair();
-  for (const { left, right, value } of pairs) {
-    if (left >= order.length || right >= order.length) {
-      throw new MalformedFontError(`Malformed kern table: invalid glyph in pair ${left}, ${right}`);
-    }
-    lookup.adjustments.set(
-      [order.at(left)],
-      [order.at(right)],
-      [{ ...Gpos.ZeroAdjustment, dWidth: value }, Gpos.ZeroAdjustment],
+  // A malformed kern becomes a warning. Leave the other layout tables intact in that case.
+  const count = primary.glyphs.decideOrder().length;
+  const invalid = pairs.find(({ left, right }) => left >= count || right >= count);
+  if (invalid) {
+    throw new MalformedFontError(
+      `Malformed kern table: invalid glyph in pair ${invalid.left}, ${invalid.right}`,
     );
   }
-  const feature = { tag: "kern", lookups: [lookup] };
-  const gpos = primary.gpos ?? new Gpos.Table();
-  gpos.lookups.push(lookup);
-  gpos.features.push(feature);
-  for (const script of gpos.scripts.values()) {
-    script.defaultLanguage ??= { requiredFeature: null, features: [] };
-    for (const language of [script.defaultLanguage, ...script.languages.values()]) {
-      language.features.push(feature);
+  const gpos = primary.gpos ?? new ot.Gpos.Table();
+  const fallback = fallbackScript(gpos) ?? { defaultLanguage: null, languages: new Map() };
+  gpos.scripts.set("DFLT", fallback);
+  const rtl = new Set(rtlTags.values());
+  // Give RTL text an explicit script even when it would normally share DFLT with Latin.
+  const points = Array.from(primary.cmap?.unicode.entries() ?? [], ([cp]) => cp);
+  for (const script of new Set(scriptsOf(points))) {
+    const tag = rtlTags.get(script);
+    if (tag && !gpos.scripts.has(tag)) {
+      gpos.scripts.set(tag, fallback);
     }
   }
-  if (!gpos.scripts.has("DFLT")) {
-    gpos.scripts.set(
-      "DFLT",
-      fallbackScript(gpos) ?? {
-        defaultLanguage: { requiredFeature: null, features: [feature] },
-        languages: new Map(),
-      },
-    );
+  const marks = marksForKerning(primary, secondary, ot);
+  const features = new Map<boolean, Ot.Gpos.Feature>();
+  for (const [tag, script] of gpos.scripts) {
+    const reverse = rtl.has(tag);
+    const kern = features.get(reverse) ?? legacyFeature(primary, pairs, marks, reverse, ot.Gpos);
+    features.set(reverse, kern);
+    // Default and named languages can be shared across scripts of different directions.
+    const add = (lang: Data.Maybe<Ot.Gpos.Language>) => ({
+      requiredFeature: lang?.requiredFeature,
+      features: [...(lang?.features ?? []), kern],
+    });
+    gpos.scripts.set(tag, {
+      defaultLanguage: add(script.defaultLanguage),
+      languages: new Map([...script.languages].map(([key, lang]) => [key, add(lang)])),
+    });
+  }
+  for (const feature of features.values()) {
+    gpos.features.push(feature);
+    gpos.lookups.push(...feature.lookups);
   }
   primary.gpos = gpos;
 }
@@ -113,7 +190,7 @@ export function prepareLayout(
   primary: Ot.Font,
   secondary: Ot.Font,
   kern: Buffer | undefined,
-  Gpos: typeof Ot.Gpos,
+  ot: typeof Ot,
 ): KernLoss | MalformedFontError | undefined {
   // HarfBuzz can leave an empty GPOS in a subset. Even an empty table disables fallback positioning.
   if (!primary.gpos && secondary.gpos?.lookups.length === 0) {
@@ -123,7 +200,7 @@ export function prepareLayout(
   if (kern && !hasKern(primary) && hasKern(secondary)) {
     try {
       const kerning = readKerning(kern);
-      addLegacyPairs(primary, kernPairs(kerning), Gpos);
+      addLegacyPairs(primary, secondary, kernPairs(kerning), ot);
       loss = {
         isApple: kerning.isApple,
         skippedSubtables: kerning.skippedSubtables,
