@@ -4,6 +4,40 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.2.0](https://github.com/a3mitskevich/fontext/compare/fontext-v2.1.0...fontext-v2.2.0) (2026-12-28)
+
+
+### Features
+
+* merge TrueType fonts and fill subset gaps from a donor ([1f9fdd1](https://github.com/a3mitskevich/fontext/commit/1f9fdd1e03695b536e620b7cb1d782ab90b2820e))
+
+
+### Bug Fixes
+
+* handle null feature variation offsets and short OS/2 tables in font merges ([29897e6](https://github.com/a3mitskevich/fontext/commit/29897e68f7d0172b8c3f95e68cb88b8b3c1d61f2))
+* handle truncated optional tables before merging and pinning font axes ([3f04a8b](https://github.com/a3mitskevich/fontext/commit/3f04a8b28e43f9bd9cc2731856f18414bd09b7cd))
+* preserve composite origins and validate rounded TrueType bounds ([f9033ed](https://github.com/a3mitskevich/fontext/commit/f9033ed995ca0909ef1c3ed536929e87f6b1d208))
+* preserve donor vertical metrics and ligature mark anchors ([2f2b1cd](https://github.com/a3mitskevich/fontext/commit/2f2b1cde79d278865a01e4125f7f927d66a3af32))
+* preserve glyph classes and default Unicode variants across font merges ([de6c68d](https://github.com/a3mitskevich/fontext/commit/de6c68dc576697dbc593405d62af6603893802a9))
+* preserve GSUB glyph classes and directional kerning in TrueType merges ([c19656d](https://github.com/a3mitskevich/fontext/commit/c19656d25d265bc3422189b37b7b76044280ae6e))
+* preserve implicit glyph names and avoid repeated suffix searches when merging ([616781d](https://github.com/a3mitskevich/fontext/commit/616781dc207c14a9be8e27277e1263aac9dc94ec))
+* preserve large Unicode maps, overlapping pairs and variable metadata in TTF merges ([d77d63d](https://github.com/a3mitskevich/fontext/commit/d77d63de3fbf769c1c15d6ad74058517dad5da58))
+* preserve layout and glyph mappings when merging TrueType fonts ([711c8d7](https://github.com/a3mitskevich/fontext/commit/711c8d724340ba8da2ef8bf094a39c4877c0e88b))
+* preserve ligatures, glyph names and metrics in TrueType merges ([2550ea2](https://github.com/a3mitskevich/fontext/commit/2550ea2228af32e8719c658a08f37128d0d28f18))
+* preserve many-to-one Unicode ranges and normalize cmap before subsetting ([7dbdd90](https://github.com/a3mitskevich/fontext/commit/7dbdd90e54587ced08e063823c88d266c6a21e41))
+* preserve mark filters, glyph origins and required tables in TTF merges ([0329d23](https://github.com/a3mitskevich/fontext/commit/0329d231000592180b3ae52cfbf12f2acfea3775))
+* preserve primary font names, feature labels and mark positioning in TTF merges ([7a4f455](https://github.com/a3mitskevich/fontext/commit/7a4f4553dd2d3cb97dd57e55980e67bebbe4e515))
+* preserve signed and variable ligature carets and vertical GPOS deltas ([673a45f](https://github.com/a3mitskevich/fontext/commit/673a45f40288a686388e6722bee5c824664b7147))
+* preserve TrueType shaping and reject unrepresentable glyphs and names ([3edf584](https://github.com/a3mitskevich/fontext/commit/3edf58428d8df8a4b8841abd6a22bcb6a4dee987))
+* preserve Unicode composition for requested ligatures with a subset donor ([c20e203](https://github.com/a3mitskevich/fontext/commit/c20e203770f696147441d2fac3f6f9ecd8d0b95d))
+* preserve Unicode coverage and GSUB exceptions in TrueType merges ([90cd7b1](https://github.com/a3mitskevich/fontext/commit/90cd7b14c2b16bb0d5713acba5f3531a23a4f492))
+* **subset:** preserve legacy cmap encoding records when selecting donor glyphs ([3650d09](https://github.com/a3mitskevich/fontext/commit/3650d0932a67005ddba2996218d243adf19b978f))
+* **subset:** preserve ligatures formed from normalized input when adding a donor ([c843ca0](https://github.com/a3mitskevich/fontext/commit/c843ca00b44c0ed96effb6ab35e46dd9c6e705cb))
+* **subset:** retain intermediate glyphs for multi-step Unicode composition ([e974f06](https://github.com/a3mitskevich/fontext/commit/e974f062d3429a24331def62637616f58edd649c))
+* tolerate unreadable optional tables and keep merge types portable ([96b9acd](https://github.com/a3mitskevich/fontext/commit/96b9acd20e2d712c8fb89d8ad80761eda51b73b4))
+* validate donor variation sequences and merged font metrics and order feature substitutions ([0100049](https://github.com/a3mitskevich/fontext/commit/0100049d766655b2e56a7a94b85ff85b48a1eaf0))
+* validate scaled layout coordinates and respect ignored donor selectors ([02ebf71](https://github.com/a3mitskevich/fontext/commit/02ebf7159c653acb37640f327e4ef067b3b0c007))
+
 ## [2.1.0](https://github.com/a3mitskevich/fontext/compare/fontext-v2.0.0...fontext-v2.1.0) (2026-12-20)
 
 
