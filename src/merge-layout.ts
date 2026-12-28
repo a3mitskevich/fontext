@@ -115,6 +115,10 @@ export function prepareLayout(
   kern: Buffer | undefined,
   Gpos: typeof Ot.Gpos,
 ): KernLoss | MalformedFontError | undefined {
+  // HarfBuzz can leave an empty GPOS in a subset. Even an empty table disables fallback positioning.
+  if (!primary.gpos && secondary.gpos?.lookups.length === 0) {
+    secondary.gpos = null;
+  }
   let loss: KernLoss | MalformedFontError | undefined;
   if (kern && !hasKern(primary) && hasKern(secondary)) {
     try {

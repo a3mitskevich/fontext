@@ -36,31 +36,50 @@ function primaryFeatures<L>(primary: Ot.GsubGpos.TableT<L>, merged: Ot.GsubGpos.
 }
 
 /**
- * The ot-builder merger partitions variation regions, losing single-coordinate conditions and
- * the first-match order. The donor is static, so keep the original conditions verbatim
- * and attach each substitution to the new features with their donor lookups intact.
+ * The merger rebuilds features without their parameters. Only primary parameters reference
+ * the output's name table. The donor is static, so also keep the original variation conditions
+ * and first-match order, attaching substitutions to the new features with donor lookups intact.
  */
-export function preserveVariations<L>(primary: Layout<L>, donor: Layout<L>) {
-  const variations = primary?.featureVariations;
-  if (!primary || !donor || !variations?.length) {
+export function preserveFeatures<L>(primary: Layout<L>, donor: Layout<L>) {
+  if (!donor) {
+    return;
+  }
+  // If only the donor has this table, the merger reuses its features verbatim.
+  if (!primary) {
+    for (const feature of donor.features) {
+      feature.params = undefined;
+    }
+    return;
+  }
+  const variations = primary.featureVariations;
+  if (!variations?.length && !primary.features.some((feature) => feature.params)) {
     return;
   }
   primary.featureVariations = null;
   const donorLookups = new Set(donor.lookups);
   return (merged: Layout<L>) => {
     if (!merged) {
-      throw new Error("Missing layout table for feature variations");
+      throw new Error("Missing layout table for merged features");
     }
     const sources = primaryFeatures(primary, merged);
+    for (const [feature, originals] of sources) {
+      feature.params = originals[0]?.params;
+    }
+    if (!variations?.length) {
+      return;
+    }
     merged.featureVariations = variations.map(({ conditions, substitutions }) => {
       const replacements = new Map<Feature<L>, Feature<L>>();
       for (const [feature, originals] of sources) {
         if (originals.some((source) => substitutions.has(source))) {
-          const lookups = originals.flatMap(
-            (source) => (substitutions.get(source) ?? source).lookups,
-          );
+          const alternates = originals.map((source) => substitutions.get(source) ?? source);
+          const lookups = alternates.flatMap((source) => source.lookups);
           const extra = feature.lookups.filter((lookup) => donorLookups.has(lookup));
-          replacements.set(feature, { ...feature, lookups: [...new Set([...lookups, ...extra])] });
+          replacements.set(feature, {
+            ...feature,
+            params: alternates[0]?.params,
+            lookups: [...new Set([...lookups, ...extra])],
+          });
         }
       }
       return { conditions, substitutions: replacements };

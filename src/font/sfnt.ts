@@ -165,16 +165,16 @@ function withoutChecksumAdjustment(head: Uint8Array): Uint8Array {
 }
 
 /**
- * A copy of the font with the table added, or replaced when the font has one. Tables stay sorted
+ * A copy of the font with the table added, replaced, or removed for null. Tables stay sorted
  * by tag as the spec requires, and head.checkSumAdjustment is recomputed for the new font.
  */
-export function withTable(sfnt: Uint8Array, tag: string, data: Uint8Array): Uint8Array {
+export function withTable(sfnt: Uint8Array, tag: string, data: Uint8Array | null): Uint8Array {
   const { flavor, tables } = readSfnt(sfnt);
   const tagValue = tagNumber(tag);
   const headTag = tagNumber(HEAD);
   const next = [
     ...tables.filter((table) => table.tag !== tagValue),
-    { tag: tagValue, checksum: tableChecksum(data), data },
+    ...(data ? [{ tag: tagValue, checksum: tableChecksum(data), data }] : []),
   ]
     .map(({ tag: tableTag, checksum, data: tableData }) => ({
       tag: tableTag,
