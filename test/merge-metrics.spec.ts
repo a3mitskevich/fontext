@@ -4,6 +4,7 @@ import { checkPostNames } from "../src/merge";
 import { openFont } from "../src/font/font";
 import { requiredSfntTable, sfntTable, withTable } from "../src/font/sfnt";
 import { glyphCount } from "../src/font/tables";
+import { withGposKern } from "./merge-fixtures";
 import type { SubsetOption } from "../src";
 import {
   extract,
@@ -118,6 +119,9 @@ describe("merged metrics", () => {
     expect(deviceWidths(output).map(({ ppem }) => ppem)).toEqual(
       sizes.filter((size) => size <= 25),
     );
+    wide.horizontal = { start: 0, end: 30_000 };
+    const noSizes = await mergeFonts(textFont, FontIo.writeSfntOtf(FontIo.writeFont(donor)));
+    expect(sfntTable(noSizes, "hdmx")).toBeUndefined();
   });
 
   it("keeps device metrics through donor subsetting and respects hinting and table filters", async () => {
@@ -145,15 +149,19 @@ describe("merged metrics", () => {
   });
 });
 
+function highEmFont() {
+  const first = FontIo.readFont(FontIo.readSfntOtf(scriptsFont), Ot.ListGlyphStoreFactory);
+  CliProc.rebaseFont(first, 16_384);
+  return FontIo.writeSfntOtf(FontIo.writeFont(first));
+}
+
 describe("TrueType limits", () => {
   it.each([
     [100, 2200, "outline bounds"],
     [-1200, 1200, "coordinate delta"],
   ] as const)("rejects an unrepresentable outline scaled from %i to %i", async (x1, x2, reason) => {
     const { mergeFonts } = await importFontext();
-    const first = FontIo.readFont(FontIo.readSfntOtf(scriptsFont), Ot.ListGlyphStoreFactory);
-    CliProc.rebaseFont(first, 16_384);
-    const primary = FontIo.writeSfntOtf(FontIo.writeFont(first));
+    const primary = highEmFont();
     const second = FontIo.readFont(FontIo.readSfntOtf(multiLookupFont), Ot.ListGlyphStoreFactory);
     const geometry = second.cmap?.unicode.get(98)?.geometry;
     expect.assert(geometry?.type === Ot.Glyph.GeometryType.ContourSet);
@@ -165,6 +173,35 @@ describe("TrueType limits", () => {
     await expect(
       extract(primary, { ...options, characters: "Ab", donor: { input } }),
     ).rejects.toThrow(reason);
+  });
+
+  it("rejects overflowing advances and GDEF caret positions in unencoded glyphs", async () => {
+    const { mergeFonts } = await importFontext();
+    const primary = highEmFont();
+    const second = FontIo.readFont(FontIo.readSfntOtf(multiLookupFont), Ot.ListGlyphStoreFactory);
+    const glyph = second.glyphs.decideOrder().at(14);
+    second.cmap?.unicode.delete(0xe0_01);
+    glyph.horizontal = { start: 0, end: 4000 };
+    const wide = FontIo.writeSfntOtf(FontIo.writeFont(second));
+    await expect(mergeFonts(primary, wide)).rejects.toThrow("horizontal metric limits");
+    glyph.horizontal = { start: 0, end: 3000 };
+    second.gdef = new Ot.Gdef.Table();
+    second.gdef.ligCarets = new Map([[glyph, [{ x: 2000 }]]]);
+    const caret = FontIo.writeSfntOtf(FontIo.writeFont(second));
+    await expect(mergeFonts(primary, caret)).rejects.toThrow("GDEF");
+  });
+
+  it("rejects scaled GPOS values that would reverse a kerning adjustment", async () => {
+    const { mergeFonts } = await importFontext();
+    const primary = highEmFont();
+    const input = withGposKern(multiLookupFont, 2000);
+    await expect(mergeFonts(primary, input)).rejects.toThrow("GPOS");
+    await expect(
+      extract(primary, { ...options, characters: "Abc", donor: { input } }),
+    ).rejects.toThrow("GPOS");
+    // The negative endpoint (-32768) is representable.
+    const valid = withGposKern(multiLookupFont, -2000);
+    await expect(mergeFonts(primary, valid)).resolves.toBeInstanceOf(Buffer);
   });
 
   it("counts only custom post names at the last representable index", () => {

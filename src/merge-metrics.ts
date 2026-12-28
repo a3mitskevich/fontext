@@ -1,3 +1,4 @@
+import type * as Builder from "ot-builder";
 import type { Ot } from "ot-builder";
 
 /**
@@ -162,5 +163,45 @@ export function checkScaledGlyphs(font: Ot.Font, { GeometryUtil, Glyph, Var }: t
     if (geometry && !fits(geometry)) {
       throw new Error(`Scaled donor glyph ${id} exceeds the TrueType coordinate delta limits`);
     }
+  }
+}
+
+/**
+ * Scale layout separately from outlines. GPOS positions and GDEF caret coordinates
+ * are signed 16-bit values even when a glyph advance can use the full unsigned range.
+ */
+export function scaleDonor(
+  font: Ot.Font,
+  unitsPerEm: number,
+  { CliProc, Ot, Rectify }: typeof Builder,
+): void {
+  if (unitsPerEm === font.head.unitsPerEm) {
+    return;
+  }
+  const factor = unitsPerEm / font.head.unitsPerEm;
+  const { gpos, gdef } = font;
+  font.gpos = null;
+  font.gdef = null;
+  CliProc.rebaseFont(font, unitsPerEm);
+  function coordinates(table: string) {
+    const scale = (value: Ot.Var.Value) => {
+      const result = Ot.Var.Ops.scale(factor, value);
+      if (!signed16(Math.round(Ot.Var.Ops.originOf(result)))) {
+        throw new Error(`Scaled donor ${table} coordinate exceeds the signed 16-bit range`);
+      }
+      return result;
+    };
+    return { coord: scale, cv: scale };
+  }
+  const {
+    IdGlyphRefRectifier: glyphs,
+    IdAxisRectifier: axes,
+    IdPointAttachmentRectifier: points,
+  } = Rectify;
+  if (gpos) {
+    font.gpos = Rectify.rectifyGposTable(glyphs, axes, coordinates("GPOS"), points, gpos);
+  }
+  if (gdef) {
+    font.gdef = Rectify.rectifyGdefTable(glyphs, coordinates("GDEF"), points, gdef);
   }
 }
