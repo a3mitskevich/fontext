@@ -19,12 +19,13 @@ import {
 import { prepareLayout } from "./merge-layout";
 import {
   checkScaledGlyphs,
+  expandLegacyOs2,
   extendDeviceWidths,
   normalizeOrigins,
   scaleDonor,
 } from "./merge-metrics";
 import { preservePairConsumption, preserveVerticalDeltas } from "./merge-positioning";
-import { preserveFeatures } from "./merge-variations";
+import { expandNullVariations, preserveFeatures } from "./merge-variations";
 import type { FontInput } from "./types";
 
 const TRUETYPE = 0x00_01_00_00;
@@ -159,6 +160,11 @@ function readMergeFont(sfnt: Ot.Sfnt, source: Font, builder: typeof Builder) {
   for (const tag of PASSTHROUGH) {
     tables.delete(tag);
   }
+  const os2 = expandLegacyOs2(tables.get("OS/2"), tables.get("hhea"));
+  if (os2) {
+    tables.set("OS/2", os2);
+  }
+  expandNullVariations(tables);
   return readUnicodeFont({ ...sfnt, tables }, source, builder);
 }
 
