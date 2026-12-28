@@ -7,6 +7,8 @@ import type { MalformedFontError } from "./font/reader";
 import { checkGlyphTables, requiredSfntTable, sfntTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
+import { prepareGlyphClasses } from "./merge-classes";
+import { useUnicodeMap } from "./merge-cmap";
 import { prepareLayout } from "./merge-layout";
 import {
   checkScaledGlyphs,
@@ -72,25 +74,6 @@ function checkMapping(first: Font, second: Font, offset: number, output: Font): 
   }
   if (output.codePoints.length !== union.size) {
     throw new Error("Font merge changed the Unicode repertoire");
-  }
-}
-
-/**
- * Use HarfBuzz's nominal mappings even when there is no Windows cmap for ot-builder to read.
- * Keep the variation sequences ot-builder read from format 14.
- */
-function useUnicodeMap(font: Ot.Font, source: Font): void {
-  const map = font.cmap?.unicode;
-  if (!map) {
-    throw new Error("Missing cmap");
-  }
-  const glyphs = font.glyphs.decideOrder();
-  map.clear();
-  for (const cp of source.codePoints) {
-    const glyph = source.glyphForCodePoint(cp);
-    if (glyph) {
-      map.set(cp, glyphs.at(glyph));
-    }
   }
 }
 
@@ -166,8 +149,9 @@ async function combine(
   other.tables.delete("MATH");
   const basis = FontIo.readFont(original, Ot.ListGlyphStoreFactory);
   const addition = FontIo.readFont(other, Ot.ListGlyphStoreFactory);
-  useUnicodeMap(basis, first);
-  useUnicodeMap(addition, second);
+  useUnicodeMap(basis, first, original);
+  useUnicodeMap(addition, second, other);
+  prepareGlyphClasses(basis, addition, original, other, Ot.Gdef);
   // Instructions from a different font can reference incompatible fpgm, prep and cvt programs.
   for (const glyph of addition.glyphs.decideOrder()) {
     glyph.hints = null;
