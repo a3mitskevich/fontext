@@ -8,6 +8,7 @@ import type { MalformedFontError } from "./font/reader";
 import { checkGlyphTables, requiredSfntTable, sfntTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
+import { restoreCaretValues } from "./merge-carets";
 import { prepareGlyphClasses } from "./merge-classes";
 import { useUnicodeMap } from "./merge-cmap";
 import { prepareLayout } from "./merge-layout";
@@ -17,6 +18,7 @@ import {
   normalizeOrigins,
   scaleDonor,
 } from "./merge-metrics";
+import { preserveVerticalDeltas } from "./merge-positioning";
 import { preserveVariations } from "./merge-variations";
 import type { FontInput } from "./types";
 
@@ -166,6 +168,8 @@ async function combine(
   other.tables.delete("MATH");
   const basis = readMergeFont(original, builder);
   const addition = readMergeFont(other, builder);
+  await restoreCaretValues(basis, original, Ot.Var);
+  await restoreCaretValues(addition, other, Ot.Var);
   useUnicodeMap(basis, first, original);
   useUnicodeMap(addition, second, other);
   prepareGlyphClasses(basis, addition, original, other, Ot.Gdef);
@@ -203,6 +207,7 @@ async function combine(
   }
   // Browsers require post even when neither input provides glyph names.
   basis.post ??= new Ot.Post.Table(3, 0);
+  preserveVerticalDeltas(basis.gpos, Ot);
   const result = FontIo.writeFont(basis);
   checkPostNames(result.tables.get("post"));
   sortPairSets(result.tables.get("GPOS"));
