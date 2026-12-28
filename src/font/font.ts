@@ -1,4 +1,5 @@
 import type * as HarfBuzzModule from "harfbuzzjs";
+import { cmapFormats } from "./cmap";
 import { readLigatures, type LigatureRecord } from "./gsub";
 import { toSvgPath } from "./outline";
 import { defaultVerticalAdvance, modifiedTime, vmtxAdvances } from "./tables";
@@ -119,10 +120,30 @@ function reverseCmap(
   for (const codePoint of codePoints) {
     const glyph = glyphOf(codePoint);
     if (glyph !== undefined) {
-      strings.set(glyph, [...(strings.get(glyph) ?? []), String.fromCodePoint(codePoint)]);
+      const aliases = strings.get(glyph) ?? [];
+      aliases.push(String.fromCodePoint(codePoint));
+      strings.set(glyph, aliases);
     }
   }
   return strings;
+}
+
+/** HarfBuzz truncates format 13 ranges as if each code point advanced the glyph ID.
+ * Query the selected nominal encoding directly, bounded by the Unicode repertoire.
+ */
+function collectCodePoints(face: Face, font: HbFont): number[] {
+  const cmap = face.referenceTable("cmap");
+  const range = cmap && cmapFormats(cmap).manyToOne;
+  if (!range) {
+    return [...face.collectUnicodes()];
+  }
+  const points = new Set(face.collectUnicodes());
+  for (let cp = range.start; cp <= range.end; cp++) {
+    if (font.nominalGlyph(cp)) {
+      points.add(cp);
+    }
+  }
+  return [...points].toSorted((a, b) => a - b);
 }
 
 /** A copy of a table: harfbuzzjs returns a view of WebAssembly memory, which moves when it grows. */
@@ -162,7 +183,7 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
   }
   const font = new hb.Font(face);
   const glyphForCodePoint = (codePoint: number) => font.nominalGlyph(codePoint);
-  const codePoints = [...face.collectUnicodes()];
+  const codePoints = collectCodePoints(face, font);
   const strings = reverseCmap(codePoints, glyphForCodePoint);
   const vmtxAdvance = vmtxAdvances(tableOf(face, "vhea"), tableOf(face, "vmtx"));
   const os2 = tableOf(face, "OS/2");

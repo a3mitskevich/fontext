@@ -556,8 +556,11 @@ const missing = await findMissingCodePoints(font, translations.join("\n"), {
 Each `FontInput` can be a `Buffer`, `Uint8Array` or `ArrayBuffer`. The inputs stay unchanged.
 The output maps the union of their Unicode code points. **The first font wins every overlap**,
 including spaces, digits and punctuation. It also supplies the family, line metrics and variation axes.
-The second font scales to its units per em. If the combined Unicode map exceeds the
-65,535-byte limit of `cmap` format 4, the merge uses format 12 for all code points.
+The second font scales to its units per em. The merge uses `cmap` format 12 for maps that
+exceed the 65,535-byte limit of format 4 or have many aliases for the same glyphs.
+This keeps every code point in a format 13 range, even when thousands share one glyph.
+Before subsetting or pinning axes, Fontext converts nominal maps in formats 0, 6, 10 and 13
+to format 12 and preserves any format 14 variation sequences.
 
 ```typescript
 import { extract, mergeFonts } from "fontext";

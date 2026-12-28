@@ -11,10 +11,10 @@ import { toBuffer } from "./input";
 import { restoreCaretValues } from "./merge-carets";
 import { prepareGlyphClasses } from "./merge-classes";
 import {
-  fixLargeCmap,
   fixSupplementaryCoverage,
   readUnicodeFont,
   updateFixedPitch,
+  writeMergedFont,
 } from "./merge-cmap";
 import { prepareLayout } from "./merge-layout";
 import {
@@ -216,13 +216,12 @@ async function combine(
   // Browsers require post even when neither input provides glyph names.
   basis.post ??= new Ot.Post.Table(3, 0);
   preserveVerticalDeltas(basis.gpos, Ot);
-  const result = FontIo.writeFont(basis);
+  const result = writeMergedFont(basis, builder);
   // The writer averages nonzero uint16 advances into a signed FWORD.
   const os2 = result.tables.get("OS/2");
   if (os2 && os2.readInt16BE(2) < 0) {
     throw new Error("Merged OS/2 xAvgCharWidth exceeds the signed 16-bit range");
   }
-  fixLargeCmap(result, basis);
   fixSupplementaryCoverage(os2, first, second);
   checkPostNames(result.tables.get("post"));
   sortPairSets(result.tables.get("GPOS"));

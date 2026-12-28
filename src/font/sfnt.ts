@@ -128,6 +128,22 @@ export function checkGlyphTables(sfnt: Uint8Array): void {
   }
 }
 
+/**
+ * Allow repacking an input after checkGlyphTables. HarfBuzz ignores unreadable
+ * optional records. Keep them empty so a broken kern still triggers a warning.
+ */
+export function emptyTruncatedTables(sfnt: Uint8Array): Uint8Array {
+  const reader = createReader(sfnt, "font");
+  let copy: Uint8Array | undefined;
+  for (const record of tableRecords(reader)) {
+    if (reader.uint32(record + 8) + reader.uint32(record + 12) > reader.length) {
+      copy ??= new Uint8Array(sfnt);
+      copy.fill(0, record + 4, record + SFNT_TABLE_RECORD_SIZE);
+    }
+  }
+  return copy ?? sfnt;
+}
+
 /** Packs tables into an sfnt with the given version; tables keep their order and checksums. */
 export function packSfnt(flavor: number, tables: SfntTable[]): Uint8Array {
   const directorySize = SFNT_HEADER_SIZE + tables.length * SFNT_TABLE_RECORD_SIZE;
