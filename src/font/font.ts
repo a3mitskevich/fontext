@@ -1,5 +1,6 @@
 import type * as HarfBuzzModule from "harfbuzzjs";
 import { cmapFormats } from "./cmap";
+import { compositionSteps } from "./composition";
 import { readLigatures, type LigatureRecord } from "./gsub";
 import { toSvgPath } from "./outline";
 import { defaultVerticalAdvance, modifiedTime, vmtxAdvances } from "./tables";
@@ -40,8 +41,8 @@ export interface Font {
    */
   shape: (text: string, features?: readonly string[]) => ShapedGlyph[];
   /**
-   * Every glyph `shape(text)` passes through: those of its result and those GSUB turns into
-   * others on the way, e.g. a ligature a later lookup substitutes again. Ascending glyph ids.
+   * Glyphs needed for Unicode composition, the result of `shape(text)` and intermediate
+   * GSUB targets, e.g. a ligature a later lookup substitutes again. Ascending glyph ids.
    */
   layoutGlyphs: (text: string) => number[];
   /** Every ligature of the GSUB ligature lookups, whether a default feature reaches it or not. */
@@ -71,9 +72,17 @@ type HbFont = InstanceType<HarfBuzz["Font"]>;
 type HbBuffer = InstanceType<HarfBuzz["Buffer"]>;
 type HbFeature = InstanceType<HarfBuzz["Feature"]>;
 
+interface TraceTarget {
+  readonly type: HarfBuzzModule.BufferContentType;
+  readonly values: Set<number>;
+  readonly normalized?: number[];
+  beforeCompose?: HarfBuzzModule.GlyphInfo[];
+  steps?: Set<number>;
+}
+
 interface Tracer {
   readonly buffer: HbBuffer;
-  target?: { type: HarfBuzzModule.BufferContentType; values: Set<number>; normalized?: number[] };
+  target?: TraceTarget;
 }
 
 /**
@@ -85,13 +94,26 @@ let tracer: Tracer | undefined;
 
 function createTracer(hb: HarfBuzz): Tracer {
   const created: Tracer = { buffer: new hb.Buffer() };
-  created.buffer.setMessageFunc((buffer) => {
+  created.buffer.setMessageFunc((buffer, _font, message) => {
     const { target } = created;
-    if (target && buffer.getContentType() === target.type) {
+    if (!target) {
+      return true;
+    }
+    const collect = buffer.getContentType() === target.type;
+    if (!collect && message !== "start compose" && message !== "end compose") {
+      return true;
+    }
+    const infos = buffer.getGlyphInfos();
+    if (message === "start compose") {
+      target.beforeCompose = infos;
+    } else if (message === "end compose" && target.beforeCompose) {
+      target.steps = compositionSteps(target.beforeCompose, infos);
+    }
+    if (collect) {
       if (target.normalized) {
         target.normalized.length = 0;
       }
-      for (const { codepoint } of buffer.getGlyphInfos()) {
+      for (const { codepoint } of infos) {
         target.values.add(codepoint);
         target.normalized?.push(codepoint);
       }
@@ -116,13 +138,20 @@ function traceLayout(
   buffer.clearContents();
   buffer.addText(text);
   buffer.guessSegmentProperties();
-  tracer.target = { type, values, normalized };
+  const target: TraceTarget = { type, values, normalized };
+  tracer.target = target;
   try {
     hb.shape(font, buffer);
   } finally {
     tracer.target = undefined;
   }
   const result = buffer.getGlyphInfos();
+  for (const cp of target.steps ?? []) {
+    const value = type === hb.BufferContentType.GLYPHS ? font.nominalGlyph(cp) : cp;
+    if (value !== undefined) {
+      values.add(value);
+    }
+  }
   if (type === hb.BufferContentType.GLYPHS) {
     for (const { codepoint } of result) {
       values.add(codepoint);

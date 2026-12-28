@@ -616,7 +616,8 @@ const { woff2, warnings } = await extract(latinTtf, {
   supplying the base character.
   A subset selected by `ligatures` can also map characters HarfBuzz uses during
   Unicode normalization before GSUB. For example, `"A\u0301"` can select `Á` even if
-  the font has no separate acute accent. Conversely, `"Á"` can select `A` and the
+  the font has no separate acute accent. When `"A\u030A\u0301"` forms `Ǻ`, the subset
+  also keeps the intermediate `Å`. Conversely, `"Á"` can select `A` and the
   combining accent when a substitution joins them. This applies to either input.
   Size and axis reports refer to the primary input. A user `transform` runs on the combined
   subset, once per output including chunks.
