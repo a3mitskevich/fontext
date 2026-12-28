@@ -223,11 +223,17 @@ export function readUnicodeFont(
   const standard = new Ot.StandardGlyphNamer();
   const namer: Ot.GlyphNamer = {
     nameGlyph({ post, encoding }, gid, glyph) {
+      // The standard namer searches from suffix 2 for every repeated post name.
+      // The final mergeGlyphNames pass resolves collisions across both inputs in glyph order.
+      const name = gid === 0 ? ".notdef" : post?.getName(glyph);
+      if (name) {
+        return name;
+      }
       const index = {
         getIndex: () => source.stringsForGlyph(gid)[0]?.codePointAt(0),
         getVariantIndex: () => encoding?.getVariantIndex(glyph),
       };
-      return standard.nameGlyph({ post, encoding: index }, gid, glyph);
+      return standard.nameGlyph({ encoding: index }, gid, glyph);
     },
   };
   const font = FontIo.readFont({ ...original, tables }, Ot.ListGlyphStoreFactory, {
