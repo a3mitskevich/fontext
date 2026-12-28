@@ -564,6 +564,9 @@ to format 12 and preserves any format 14 variation sequences. It also normalizes
 and 12 maps under legacy encoding IDs that HarfBuzz can read but cannot subset.
 For a legacy 68-byte `OS/2` version 0 table, Fontext fills the missing line metrics from
 `hhea` before merging or subsetting. The input report still shows the original table size.
+If an optional table such as `STAT`, `meta` or `post` is empty or extends past the end of
+the file, Fontext omits it before pinning axes or merging. A truncated glyph table
+still causes an error. The subset engine reports unreadable legacy kerning separately.
 
 ```typescript
 import { extract, mergeFonts } from "fontext";

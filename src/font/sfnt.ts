@@ -144,6 +144,47 @@ export function emptyTruncatedTables(sfnt: Uint8Array): Uint8Array {
   return copy ?? sfnt;
 }
 
+// Optional records read by the instancer or copied from the primary during a merge.
+// The legacy kern table has its own recovery and warning path.
+const OPTIONAL_METADATA = new Set([
+  "MATH",
+  "avar",
+  "STAT",
+  "gasp",
+  "meta",
+  "PCLT",
+  "VDMX",
+  "hdmx",
+  "post",
+]);
+
+/**
+ * After checkGlyphTables, remove unreadable metadata before instancing or merging.
+ * HarfBuzz ignores it for shaping but can fail to pin axes. ot-builder clips records
+ * at EOF and can then fail to decode them or copy partial tables into the output.
+ */
+export function omitTruncatedMetadata(sfnt: Uint8Array): Uint8Array {
+  const reader = createReader(sfnt, "font");
+  const omit = new Set<number>();
+  for (const record of tableRecords(reader)) {
+    const length = reader.uint32(record + 12);
+    if (
+      (!length || reader.uint32(record + 8) + length > reader.length) &&
+      OPTIONAL_METADATA.has(reader.tag(record))
+    ) {
+      omit.add(reader.uint32(record));
+    }
+  }
+  if (omit.size === 0) {
+    return sfnt;
+  }
+  const { flavor, tables } = readSfnt(emptyTruncatedTables(sfnt));
+  return repackSfnt(
+    flavor,
+    tables.filter(({ tag }) => !omit.has(tag)),
+  );
+}
+
 /** Packs tables into an sfnt with the given version; tables keep their order and checksums. */
 export function packSfnt(flavor: number, tables: SfntTable[]): Uint8Array {
   const directorySize = SFNT_HEADER_SIZE + tables.length * SFNT_TABLE_RECORD_SIZE;
@@ -187,11 +228,15 @@ function withoutChecksumAdjustment(head: Uint8Array): Uint8Array {
 export function withTable(sfnt: Uint8Array, tag: string, data: Uint8Array | null): Uint8Array {
   const { flavor, tables } = readSfnt(sfnt);
   const tagValue = tagNumber(tag);
-  const headTag = tagNumber(HEAD);
-  const next = [
+  return repackSfnt(flavor, [
     ...tables.filter((table) => table.tag !== tagValue),
     ...(data ? [{ tag: tagValue, checksum: tableChecksum(data), data }] : []),
-  ]
+  ]);
+}
+
+function repackSfnt(flavor: number, tables: SfntTable[]): Uint8Array {
+  const headTag = tagNumber(HEAD);
+  const next = tables
     .map(({ tag: tableTag, checksum, data: tableData }) => ({
       tag: tableTag,
       checksum,

@@ -5,7 +5,7 @@ import { openFont, type Font } from "./font/font";
 import { sortPairSets } from "./font/gpos";
 import type { KernLoss } from "./font/kern";
 import type { MalformedFontError } from "./font/reader";
-import { checkGlyphTables, requiredSfntTable, sfntTable } from "./font/sfnt";
+import { checkGlyphTables, omitTruncatedMetadata, requiredSfntTable, sfntTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
 import { restoreCaretValues } from "./merge-carets";
@@ -177,8 +177,8 @@ async function combine(
 ): Promise<MergedFont> {
   const builder = await import("ot-builder");
   const { CliProc, FontIo, Ot } = builder;
-  const original = FontIo.readSfntOtf(primary);
-  const other = FontIo.readSfntOtf(secondary);
+  const original = FontIo.readSfntOtf(toBuffer(omitTruncatedMetadata(primary)));
+  const other = FontIo.readSfntOtf(toBuffer(omitTruncatedMetadata(secondary)));
   const basis = readMergeFont(original, first, builder);
   const addition = readMergeFont(other, second, builder);
   await restoreCaretValues(basis, original, Ot.Var);
