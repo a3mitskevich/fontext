@@ -1,7 +1,7 @@
 import type { ExtractedResult, FontWarning, SubsetOption } from "../types";
 import type { Optimization } from "../optimization";
 import { createFont, findMetaByCodePoints, parseUnicodeRanges } from "../glyphs";
-import { missingCodePoints } from "../core";
+import { isVariationSelector, missingCodePoints } from "../core";
 import { missingCharactersWarning } from "./missing-characters";
 import { unpinnedAxesWarning } from "./instance";
 import { addDonor, checkSelection, type SubsetSource } from "./donor";
@@ -56,7 +56,16 @@ async function planSplit(content: Buffer, selection: SubsetSelection): Promise<C
   const source = await createFont(content);
   const mapped = new Set(source.codePoints);
   const codePoints = selection.codePoints.filter((codePoint) => mapped.has(codePoint));
-  return planChunks({ ...selection, codePoints });
+  const chunks = planChunks({ ...selection, codePoints });
+  // Unmapped selectors can retain format 14 mappings, but must never create a script chunk.
+  const selectors = selection.codePoints.filter((cp) => !mapped.has(cp) && isVariationSelector(cp));
+  if (selectors.length === 0) {
+    return chunks;
+  }
+  return chunks.map(({ script, selection: chunk }) => ({
+    script,
+    selection: { ...chunk, codePoints: [...chunk.codePoints, ...selectors] },
+  }));
 }
 
 /** The warning about characters the source has no glyph for; the font is read only for some. */

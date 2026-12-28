@@ -1,13 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Ot } from "ot-builder";
 import { openFont, type Font } from "./font/font";
+import { sortPairSets } from "./font/gpos";
 import type { KernLoss } from "./font/kern";
 import type { MalformedFontError } from "./font/reader";
 import { checkGlyphTables, requiredSfntTable, sfntTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
 import { prepareLayout } from "./merge-layout";
-import { extendDeviceWidths, normalizeOrigins } from "./merge-metrics";
+import { checkScaledGlyphs, extendDeviceWidths, normalizeOrigins } from "./merge-metrics";
+import { preserveVariations } from "./merge-variations";
 import type { FontInput } from "./types";
 
 const TRUETYPE = 0x00_01_00_00;
@@ -113,6 +115,28 @@ function mergeGlyphNames(basis: Ot.Font, addition: Ot.Font, Post: typeof Ot.Post
   }
 }
 
+// Post format 2 reserves indices 0..257 for the standard Macintosh names.
+const MAX_CUSTOM_NAMES = 0x1_00_00 - 258;
+
+/** Count the Pascal strings emitted by the writer, which wraps overflowing indices. */
+export function checkPostNames(post: Buffer | undefined): void {
+  if (!post || post.readUInt16BE() !== 2) {
+    return;
+  }
+  const glyphs = post.readUInt16BE(32);
+  if (glyphs > MAX_CUSTOM_NAMES) {
+    let offset = 34 + glyphs * 2;
+    for (let i = 0; offset < post.length; i++) {
+      if (i >= MAX_CUSTOM_NAMES) {
+        throw new Error(
+          `Too many custom glyph names for post format 2 (maximum ${MAX_CUSTOM_NAMES})`,
+        );
+      }
+      offset += 1 + post[offset];
+    }
+  }
+}
+
 interface MergedFont {
   readonly content: Buffer;
   /** Subsetting removes the original kern table and must report any pairs GPOS couldn't take. */
@@ -124,6 +148,7 @@ async function combine(
   secondary: Buffer,
   first: Font,
   second: Font,
+  glyphNames: boolean,
 ): Promise<MergedFont> {
   const { CliProc, FontIo, Ot } = await import("ot-builder");
   const original = FontIo.readSfntOtf(primary);
@@ -145,11 +170,22 @@ async function combine(
   if (basis.fvar) {
     normalizeOrigins(addition, Ot);
   }
+  checkScaledGlyphs(addition, Ot);
   const kernLoss = prepareLayout(basis, addition, original.tables.get("kern"), Ot.Gpos);
+  const restoreGsub = preserveVariations(basis.gsub, addition.gsub);
+  const restoreGpos = preserveVariations(basis.gpos, addition.gpos);
   CliProc.mergeFonts(basis, addition, Ot.ListGlyphStoreFactory, { preferOverride: false });
-  CliProc.consolidateFont(basis);
-  mergeGlyphNames(basis, addition, Ot.Post);
+  // No glyphs were removed. Consolidation would rebuild variation regions a second time.
+  restoreGsub?.(basis.gsub);
+  restoreGpos?.(basis.gpos);
+  if (glyphNames) {
+    mergeGlyphNames(basis, addition, Ot.Post);
+  } else if (basis.post) {
+    basis.post = { ...basis.post, majorVersion: 3, minorVersion: 0 };
+  }
   const result = FontIo.writeFont(basis);
+  checkPostNames(result.tables.get("post"));
+  sortPairSets(result.tables.get("GPOS"));
   if (math) {
     result.tables.set("MATH", math);
   }
@@ -181,6 +217,7 @@ export async function mergeFonts(first: FontInput, second: FontInput): Promise<B
 export async function mergeWithDiagnostics(
   first: FontInput,
   second: FontInput,
+  glyphNames = true,
 ): Promise<MergedFont> {
   const primary = Buffer.from(toBuffer(first));
   const secondary = Buffer.from(toBuffer(second));
@@ -199,7 +236,7 @@ export async function mergeWithDiagnostics(
   const secondFont = await openFont(secondary);
   let merged: MergedFont;
   try {
-    merged = await combine(primary, secondary, firstFont, secondFont);
+    merged = await combine(primary, secondary, firstFont, secondFont, glyphNames);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot merge the two TrueType fonts: ${message}`, { cause: error });
