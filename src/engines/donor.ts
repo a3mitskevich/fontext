@@ -93,12 +93,13 @@ export function checkSelection(
   }
 }
 
-/** Only compare ligatures whose letters all come from this input, at the selected axes. */
+/** Trace ligatures whose letters all come from this input, at the selected axes. */
 async function formedLigatures(
   texts: readonly string[],
   points: ReadonlySet<number>,
   source: SourceFont,
   original: OpenedFont,
+  inputs: Set<number>,
 ): Promise<string[]> {
   const own = texts.filter((text) =>
     [...text].every((char, index, chars) => {
@@ -115,7 +116,7 @@ async function formedLigatures(
     return [];
   }
   const font = Object.keys(source.axes).length > 0 ? await createFont(source.content) : original;
-  return own.filter((text) => formsLigature(font, text));
+  return own.filter((text) => font.traceLigature(text, inputs));
 }
 
 /** Keep the original glyph IDs for legacy kerning. Otherwise reduce the primary before merging. */
@@ -180,6 +181,23 @@ export async function addDonor(
   }
 
   assertMergeInput(primary.input, "primary");
+  const { ligatures = [] } = selection;
+  const inputs = new Set<number>();
+  const formed = new Set([
+    ...(await formedLigatures(ligatures, available, primary, first, inputs)),
+    ...(await formedLigatures(ligatures, extra, second, font, inputs)),
+  ]);
+  // HarfBuzz can compose letters before GSUB, even partway if the font lacks the full composition.
+  // Keep the intermediate mappings until the final subset selects the actual layout glyphs.
+  for (const cp of inputs) {
+    if (!points.has(cp)) {
+      if (first.glyphForCodePoint(cp)) {
+        points.add(cp);
+      } else if (font.glyphForCodePoint(cp)) {
+        extra.add(cp);
+      }
+    }
+  }
   // Exclude unwanted kerning before merging so it cannot change how the primary kerns.
   // Keep GSUB intact until the final pass checks the requested ligatures.
   const supplement = await hbSubset(second.content, {
@@ -197,11 +215,6 @@ export async function addDonor(
     points,
     dropTables.includes("kern"),
   );
-  const { ligatures = [] } = selection;
-  const formed = new Set([
-    ...(await formedLigatures(ligatures, available, primary, first)),
-    ...(await formedLigatures(ligatures, extra, second, font)),
-  ]);
   const { content, kernLoss } = await mergeWithDiagnostics(base, supplement, {
     glyphNames,
     codePoints: extra,

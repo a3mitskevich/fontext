@@ -212,3 +212,78 @@ describe("scaled donor substitutions", () => {
     }
   });
 });
+
+function compositionFont(text: string, composed: number) {
+  const font = decode(scriptsFont);
+  const first = mapped(font, 65);
+  const second = mapped(font, 86);
+  const acute = mapped(font, 0x03_01);
+  const composite = mapped(font, 0x03_a9);
+  const { cmap } = font;
+  expect.assert(cmap);
+  cmap.unicode.clear();
+  cmap.unicode.set(Number(text.codePointAt(0)), first);
+  cmap.unicode.set(Number(text.codePointAt(1)), second);
+  cmap.unicode.set(composed, composite);
+  composite.horizontal = { start: 0, end: 920 };
+  const lookup = font.gsub?.lookups[0];
+  expect.assert(lookup?.type === Ot.Gsub.LookupType.Ligature);
+  if (text.length === 3) {
+    // The font lacks Ǻ. HarfBuzz composes only the ring, then GSUB joins Å and the acute.
+    cmap.unicode.set(0x03_01, acute);
+    lookup.mapping = [{ from: [composite, acute], to: lookup.mapping[0].to }];
+  }
+  return encode(font);
+}
+
+describe("Unicode composition before GSUB with a subset donor", () => {
+  it.each([
+    ["A\u0301", 0x00_c1, "latin", 920],
+    ["\u1100\u1161", 0xac_00, "hangul", 920],
+    ["A\u030a\u0301", 0x00_c5, "latin", 600],
+  ] as const)(
+    "keeps the intermediate mapping for %s in either input",
+    async (text, composed, script, width) => {
+      const input = compositionFont(text, composed);
+      const reference = positions(input, text);
+      expect(reference).toEqual([[width, 0]]);
+      for (const [primary, donor] of [
+        [input, multiLookupFont],
+        [multiLookupFont, input],
+      ]) {
+        const result = await extract(primary, {
+          engine: "subset",
+          fontName: "Compositions",
+          formats: ["ttf"],
+          characters: "b",
+          ligatures: [text],
+          donor: { input: donor },
+          split: "scripts",
+        });
+        const chunk = result.chunks?.find((item) => item.script === script);
+        for (const data of [result.ttf, chunk?.ttf]) {
+          expect.assert(data);
+          expect(positions(data, text)).toEqual(reference);
+          expect(decode(data).cmap?.unicode.get(composed)).toBeDefined();
+        }
+      }
+    },
+  );
+
+  it("uses the primary's Á even when the donor provides both A and the acute", async () => {
+    const first = decode(multiLookupFont);
+    const glyph = mapped(first, 98);
+    glyph.horizontal = { start: 0, end: 710 };
+    first.cmap?.unicode.set(0x00_c1, glyph);
+    const text = "A\u0301";
+    const { ttf } = await extract(encode(first), {
+      engine: "subset",
+      fontName: "Priority",
+      formats: ["ttf"],
+      ligatures: [text],
+      donor: { input: compositionFont(text, 0x00_c1) },
+    });
+    expect.assert(ttf);
+    expect(positions(ttf, text)).toEqual([[710, 0]]);
+  });
+});

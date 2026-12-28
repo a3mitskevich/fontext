@@ -54,9 +54,11 @@ export interface Font {
   advanceHeight: (glyph: number) => number;
 }
 
-/** Internal access to format 14, separate from the public browser Font interface. */
+/** Additional queries for the subset engine, separate from the public browser Font interface. */
 export interface OpenedFont extends Font {
   variationGlyph: (base: number, selector: number) => number | undefined;
+  /** Collect Unicode inputs used during normalization and report whether one real glyph forms. */
+  traceLigature: (text: string, inputs: Set<number>) => boolean;
 }
 
 type HarfBuzz = typeof HarfBuzzModule;
@@ -67,7 +69,7 @@ type HbFeature = InstanceType<HarfBuzz["Feature"]>;
 
 interface Tracer {
   readonly buffer: HbBuffer;
-  glyphs: Set<number> | undefined;
+  target?: { type: HarfBuzzModule.BufferContentType; values: Set<number> };
 }
 
 /**
@@ -78,11 +80,12 @@ interface Tracer {
 let tracer: Tracer | undefined;
 
 function createTracer(hb: HarfBuzz): Tracer {
-  const created: Tracer = { buffer: new hb.Buffer(), glyphs: undefined };
+  const created: Tracer = { buffer: new hb.Buffer() };
   created.buffer.setMessageFunc((buffer) => {
-    if (created.glyphs && buffer.getContentType() === hb.BufferContentType.GLYPHS) {
+    const { target } = created;
+    if (target && buffer.getContentType() === target.type) {
       for (const { codepoint } of buffer.getGlyphInfos()) {
-        created.glyphs.add(codepoint);
+        target.values.add(codepoint);
       }
     }
     // Returning false would skip the lookup the message announces
@@ -91,24 +94,32 @@ function createTracer(hb: HarfBuzz): Tracer {
   return created;
 }
 
-/** Glyphs of every stage of shaping: HarfBuzz sends a message before and after each lookup. */
-function traceLayout(hb: HarfBuzz, font: HbFont, text: string): number[] {
+/** HarfBuzz reports Unicode values during normalization, then glyph IDs during layout. */
+function traceLayout(
+  hb: HarfBuzz,
+  font: HbFont,
+  text: string,
+  type: HarfBuzzModule.BufferContentType,
+  values: Set<number>,
+) {
   tracer ??= createTracer(hb);
   const { buffer } = tracer;
-  const glyphs = new Set<number>();
   buffer.clearContents();
   buffer.addText(text);
   buffer.guessSegmentProperties();
-  tracer.glyphs = glyphs;
+  tracer.target = { type, values };
   try {
     hb.shape(font, buffer);
   } finally {
-    tracer.glyphs = undefined;
+    tracer.target = undefined;
   }
-  for (const { codepoint } of buffer.getGlyphInfos()) {
-    glyphs.add(codepoint);
+  const result = buffer.getGlyphInfos();
+  if (type === hb.BufferContentType.GLYPHS) {
+    for (const { codepoint } of result) {
+      values.add(codepoint);
+    }
   }
-  return [...glyphs].toSorted((a, b) => a - b);
+  return result.length === 1 && result[0].codepoint !== 0;
 }
 
 /** Characters mapped to each glyph, in ascending code point order. */
@@ -220,7 +231,13 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
         text: texts.get(cluster) ?? "",
       }));
     },
-    layoutGlyphs: (text) => traceLayout(hb, font, text),
+    layoutGlyphs(text) {
+      const glyphs = new Set<number>();
+      traceLayout(hb, font, text, hb.BufferContentType.GLYPHS, glyphs);
+      return [...glyphs].toSorted((a, b) => a - b);
+    },
+    traceLigature: (text, inputs) =>
+      traceLayout(hb, font, text, hb.BufferContentType.UNICODE, inputs),
     ligatures: () => (ligatures ??= readLigatures(tableOf(face, "GSUB"))),
     gsubFeatures: () => [...new Set(face.getTableFeatureTags("GSUB"))],
     svgPath: (glyph) => toSvgPath(font.glyphToJson(glyph)),
