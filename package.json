@@ -91,6 +91,8 @@
     "vitest": "^5.0.1"
   },
   "dependencies": {
+    "@ot-builder/bin-util": "1.8.1",
+    "@ot-builder/var-store": "1.8.1",
     "harfbuzzjs": "^1.6.2",
     "ot-builder": "1.8.1",
     "svg2ttf": "6.1.0",

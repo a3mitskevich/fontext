@@ -609,6 +609,9 @@ const { woff2, warnings } = await extract(latinTtf, {
   The merge rejects outlines, metrics or layout coordinates that exceed TrueType limits after
   scaling to the first font's units per em. If the first font has vertical metrics, the merge
   uses the donor's vertical advances or, when absent, its typographic line height.
+- `mergeFonts` scales ligature caret positions and GPOS adjustments in font units.
+  Pixel corrections for specific sizes stay in pixels. HarfBuzz subsetting can discard
+  these device corrections, including when a donor supplies the glyphs.
 - CFF, collections, color glyphs, embedded bitmap strikes and AAT substitution tables are unsupported.
   The first font supplies the TrueType hint program, `MATH` and legacy `kern` tables.
   Instructions from the second font are discarded because they refer to its own hint program.
