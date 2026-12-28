@@ -175,6 +175,10 @@ export type FontTransform = (
 
 interface BaseOption {
   fontName: string;
+  /**
+   * Icon and convert default to all five formats. Subset defaults to TTF, WOFF and WOFF2
+   * and also accepts EOT. It skips SVG in mixed lists and rejects SVG alone.
+   */
   formats?: Formats[];
   safariFix?: boolean;
   silent?: boolean;
@@ -194,10 +198,7 @@ interface BaseOption {
   rename?: Rename;
   /** Name ids to keep. */
   nameIds?: number[];
-  /**
-   * Keep the glyph names, a `post` table of format 2 (PDF text extraction reads them). By default
-   * `post` has format 3, without names.
-   */
+  /** Use `post` format 2 for PDF glyph names. The default format 3 omits names. */
   glyphNames?: boolean;
   /** Tables to drop, tags of 1-4 printable ASCII characters; shorter tags are padded with spaces. */
   dropTables?: string[];
@@ -267,7 +268,7 @@ export interface IconOption extends BaseOption {
   unicodeRanges?: string[];
 }
 
-/** An additional font for characters missing from the primary font. */
+/** Merging requires two uncompressed TrueType fonts with glyf outlines. */
 export interface SubsetDonor {
   input: FontInput;
   /** Limit additions to these characters. Omit for all gaps, use "" to fill none. */
@@ -280,7 +281,7 @@ export interface SubsetOption extends BaseOption, SourceLayoutOption, SplitOptio
   engine: "subset";
   /** Include report.coverage for characters, unicodeRanges and literal ligature inputs. */
   coverage?: boolean;
-  /** Supply only missing code points. The primary font wins every overlap. */
+  /** Fill gaps in one selection. The primary font wins every overlap. See SubsetDonor. */
   donor?: SubsetDonor;
   characters?: string;
   /**

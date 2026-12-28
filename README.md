@@ -17,6 +17,8 @@ Choose an engine for the job.
 - **Subset** keeps selected characters or ligatures in the source font, including OpenType layout and variable axes.
 - **Convert** re-encodes all mapped characters. It needs no glyph selection.
 
+For game text, start with [Small fonts for Rive and PixiJS](#small-fonts-for-rive-and-pixijs).
+
 ## Why Fontext?
 
 Icon fonts often contain 1000+ glyphs. Text fonts ship entire alphabets when you only need a subset. Fontext solves
@@ -35,8 +37,8 @@ both:
 - **Glyph metadata** — get name, unicode mappings, and SVG path data for each extracted glyph
 - **Reproducible output** — identical input produces byte-identical fonts, so content-hashed asset names stay stable
   between builds
-- **Presets** — `preset: "web-font"` or `"outline-render"` trims hinting, layout features and names for fonts browsers
-  rasterize or for runtimes that draw the outlines themselves. The report lists the size of every table (see [Presets and optimization options](#presets-and-optimization-options))
+- **Presets** — `web-font` keeps hinting for browser text. `outline-render` removes it for runtimes
+  that draw outlines. Both trim layout features and names. See [Presets and optimization options](#presets-and-optimization-options).
 - **Variable fonts** — pin or narrow axes such as `wght` and name the instance after its weight (see
   [Variable fonts](#variable-fonts))
 - **Static geometry** — use `preset: "geometry"` with `subset` for renderers that place outlines
@@ -79,9 +81,9 @@ npx fontext -i material-icons.woff2 -n my-icons -l home,search,menu -f woff2,ttf
 | `--init`                            | Create `.fontextrc.json` interactively                           |
 | `-h, --help`, `-v, --version`       | Show the options or version                                      |
 | `-l, --ligatures`                   | Comma-separated ligature names                                   |
-| `-r, --raws`                        | Comma-separated raw unicode characters                           |
+| `-r, --raws`                        | Comma-separated Unicode characters for the icon engine           |
 | `-u, --unicode-ranges`              | Comma-separated unicode ranges (e.g. `U+E000-U+E100`)            |
-| `-f, --formats`                     | Defaults to `ttf,woff,woff2` for `subset` and all five otherwise |
+| `-f, --formats`                     | Comma-separated [output formats](#output-formats) by engine      |
 | `-o, --output`                      | Output directory (default: `.`)                                  |
 | `--preset`                          | `web-font`, `outline-render` or `geometry` (subset only)         |
 | `--no-hinting`                      | Drop TrueType hinting and `gasp` (`--hinting` keeps them)        |
@@ -94,19 +96,59 @@ npx fontext -i material-icons.woff2 -n my-icons -l home,search,menu -f woff2,ttf
 | `--desubroutinize`                  | Inline CFF subroutines (`--no-desubroutinize` keeps them)        |
 | `--notdef-outline`                  | Keep the box of `.notdef` drawn for missing characters           |
 | `--ignore-controls`                 | Don't warn about control characters the font lacks               |
-| `--axes`                            | Pin axes or limit ranges in `subset` and `convert`               |
+| `--axes`                            | Pin axes in any engine. Ranges require `subset` or `convert`.    |
 | `--rename`                          | Name the font after its pinned weight (`Bold` for `wght=700`)    |
 | `--rename-family`, `--rename-style` | New family and style names                                       |
 | `--split scripts`                   | Also write a font per script: `<font-name>.<script>.<format>`    |
 
-Use `-f svg,ttf,woff,woff2,eot` to request all formats. A preset leaves the format selection alone.
+### Output formats
+
+| Engine | Default formats | Additional formats |
+| --- | --- | --- |
+| `icon`, `convert` | `ttf,woff,woff2,eot,svg` | None |
+| `subset` | `ttf,woff,woff2` | `eot` |
+
+With `subset`, requesting only `svg` fails. A mixed list such as `-f ttf,svg` produces only the
+binary formats. The SVG font format is separate from the [SVG sprite and individual glyphs](#scanning-and-generated-files).
+A preset leaves the format selection alone.
 If you tried the draft `target` option, replace it with `preset` and pass `formats` separately.
-`.fontextrc.json` and its batch entries accept `preserveMetrics`, `ignoreControls`, `safariFix`, `dryRun`, `silent`,
+
+### Configuration and batch runs
+
+The CLI searches for `.fontextrc.json` starting in the working directory and going up to the root.
+Paths are relative to the working directory. For a single job, pass flags to override settings such
+as `input`, `formats` or `preset`. Use `--no-rename` to disable a configured rename.
+
+With a nonempty `batch`, each job inherits the top-level settings and overrides them with its own
+values. Set per-job options such as `formats` in the file. The CLI ignores `--formats` and other
+job options in batch mode. Passing `--input` selects a single job and skips the batch.
+
+**Preview a batch with `--dry-run` or set `dryRun` at the top level.** A `dryRun` inside a batch
+entry has no effect and the CLI can overwrite existing files. `silent` also applies to the whole
+run. `--json` takes precedence over silent mode.
+
+```json
+{
+  "input": "labels.ttf",
+  "output": "./fonts",
+  "engine": "subset",
+  "characters": "Score 0123456789",
+  "dryRun": true,
+  "batch": [
+    { "fontName": "labels-rive", "preset": "outline-render", "formats": ["ttf"] },
+    { "fontName": "labels-web", "preset": "web-font", "formats": ["woff2"] }
+  ]
+}
+```
+
+Run `npx fontext --json` to check the planned files and sizes. Remove the top-level `dryRun`
+or set it to `false` when ready to write them.
+
+The shared configuration and individual jobs also accept `preserveMetrics`, `ignoreControls`, `safariFix`,
 `scan`, `css`, `scss`, `types`, `sprite`, `glyphs`, `preset`, `hinting`, `layoutFeatures`,
 `nameIds`, `nameLanguages`, `dropTables`, `keepTables`, `glyphNames`, `desubroutinize`, `notdefOutline`, `axes`
-(`{ "wght": 700, "wdth": { "min": 75, "max": 100 } }`), `rename` (`true` or `{ "family", "style" }`) and `split`.
-The output lists the tables the font lost and the axes of a variable font; `--json` has the whole table and axes
-report. `fontext --help` lists every flag.
+(`{ "wght": 700, "wdth": { "min": 75, "max": 100 } }`), `rename` (`true` or `{ "family": "Brand", "style": "Bold" }`)
+and `split`. The same engine restrictions apply as in the [API](#minifyoption).
 
 ## Quick Start
 
@@ -128,6 +170,51 @@ const result = await extract(font, {
 
 fs.writeFileSync("my-icons.woff2", result.woff2);
 ```
+
+## Small fonts for Rive and PixiJS
+
+Start with the exact text the scene can display. Include every digit for dynamic scores, plus
+spaces, punctuation and currency symbols used by each locale. Build only the format each renderer loads.
+
+| Consumer | Preset | Format | What it keeps |
+| --- | --- | --- | --- |
+| Rive font asset | `outline-render` | TTF | Outlines and the missing-glyph box, with hinting removed |
+| PixiJS text using a browser font | `web-font` | WOFF2 | Browser hinting and the default layout features |
+
+This Node.js example builds both assets from a variable TrueType font with a `wght` axis.
+It pins the other axes at their defaults to produce static fonts. Use the
+[batch configuration](#configuration-and-batch-runs) for the same outputs from a static TTF.
+
+```javascript
+import { readFile, writeFile } from "node:fs/promises";
+import { extract } from "fontext";
+
+const source = await readFile("labels-variable.ttf");
+const selection = {
+  engine: "subset",
+  fontName: "Labels",
+  characters: "Score 0123456789",
+  axes: { wght: 700, "*": "default" },
+};
+
+const rive = await extract(source, { ...selection, preset: "outline-render", formats: ["ttf"] });
+const pixi = await extract(source, { ...selection, preset: "web-font", formats: ["woff2"] });
+
+for (const warning of [...rive.warnings, ...pixi.warnings]) {
+  if (warning.code === "missing-characters") throw new Error(warning.message);
+  console.warn(warning.message);
+}
+await writeFile("labels-rive.ttf", rive.ttf);
+await writeFile("labels-web.woff2", pixi.woff2);
+```
+
+Omit `axes` for a static input. If the scene animates weight, keep the required range, for example
+`axes: { wght: { min: 600, max: 800 }, "*": "default" }`. Check `report.axes` and `report.formats`
+to see which axes remain and how many bytes each file uses.
+
+For missing characters, add a [donor](#combining-truetype-fonts) to `selection` or load
+[fallback fonts by script](#splitting-by-script). Check representative words in the target renderer,
+especially combining marks and scripts that rely on contextual shaping.
 
 ## Scanning and generated files
 
@@ -236,14 +323,14 @@ is WOFF2. To use several fonts, give each plugin a distinct `moduleId` ending in
 | ---------------- | ---------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fontName`       | `string`         | —                      | **Required.** Name for the output font                                                                                                                                 |
 | `ligatures`      | `string[]`       | `[]`                   | Ligature strings to extract (e.g. `['home', 'search']`); the subset engine keeps each with its letters, and characters and unicode ranges keep the ligatures they form |
-| `raws`           | `string[]`       | `[]`                   | Raw unicode characters — Fontext will resolve their ligatures automatically                                                                                            |
+| `raws`           | `string[]`       | `[]`                   | Raw Unicode characters whose ligatures the icon engine resolves                                                                                                           |
 | `unicodeRanges`  | `string[]`       | `[]`                   | Unicode ranges to extract (e.g. `['U+E000-U+E100', 'U+F000']`)                                                                                                         |
 | `characters`     | `string`         | —                      | Characters to keep (e.g. `'ABCabc0123'`) — subset engine only                                                                                                          |
 | `donor`          | `SubsetDonor`    | —                      | Supply missing characters from another TTF, [subset engine only](#combining-truetype-fonts) |
 | `preserveMetrics` | `boolean`       | `false`                | Keep source advances, em and line metrics in the icon engine |
 | `ignoreControls` | `boolean`        | `false`                | Leave control characters out of the `missing-characters` warning — subset engine only                                                                                  |
 | `engine`         | `Engine`         | `'icon'`               | `'icon'` for ligature fonts, `'subset'` for text fonts (preserves kerning), `'convert'` to change format only                                                          |
-| `formats`        | `Formats[]`      | all formats            | Output formats: `'svg'`, `'ttf'`, `'woff'`, `'woff2'`, `'eot'`; the subset engine defaults to TTF, WOFF and WOFF2                                                      |
+| `formats`        | `Formats[]`      | depends on engine      | See [Output formats](#output-formats). The `subset` engine produces binary formats only. |
 | `safariFix`      | `boolean`        | `false`                | Patch OS/2 and hhea metrics for Safari                                                                                                                                 |
 | `preset`         | `Preset`         | —                      | `'web-font'`, `'outline-render'` or `'geometry'` (subset only), see [Presets and optimization options](#presets-and-optimization-options)                               |
 | `hinting`        | `boolean`        | `true`                 | Keep TrueType hinting and `gasp` — subset and convert engines                                                                                                          |
@@ -277,6 +364,9 @@ is WOFF2. To use several fonts, give each plugin a distinct `moduleId` ending in
 - No glyph selection for the icon or subset engine —
   `"At least one of ligatures, raws, unicodeRanges, or characters must be provided"`
 - Empty or unknown `formats` — `"At least one output format must be specified"` / `"Invalid format(s): ..."`
+- Only `svg` requested with `subset` — `"Subset engine does not support SVG format. Use icon engine for SVG output."`
+- A `donor` outside `subset`, a missing `donor.input` or a variable donor that still has unpinned axes
+  when needed. See [Combining TrueType fonts](#combining-truetype-fonts) for input requirements.
 - Font lacks a GSUB ligature lookup table (required for `raws`) — `"Font does not contain a GSUB ligature lookup table"`
 - A raw unicode character has no matching ligature, or an icon engine ligature doesn't form a single glyph (an
   unknown name or a typo would otherwise give the glyphs of its letters) — `"Font does not contain a ligature for \"...\""`
@@ -312,11 +402,13 @@ the icon engine: ..."`; a subset `ligatures` text whose letters belong to two sc
 
 ### `ExtractedResult`
 
-An object with optional keys for each requested format (`svg`, `ttf`, `woff`, `woff2`, `eot`), each containing a
+An object with optional keys for each generated format (`svg`, `ttf`, `woff`, `woff2`, `eot`), each containing a
 `Buffer`. Also includes `meta`, `report` and `warnings`, and with `split` the `chunks` (see
 [Splitting by script](#splitting-by-script)):
 
 ```typescript
+import type { Formats } from "fontext";
+
 interface GlyphMeta {
   name: string; // ligature name
   unicode: string[]; // unicode mappings
@@ -325,12 +417,9 @@ interface GlyphMeta {
 
 interface OptimizationReport {
   originalSize: number; // input font size in bytes
-  formats: {
-    [format: string]: {
-      size: number; // output size in bytes
-      saving: number; // percentage saved, negative when the output is larger
-    };
-  };
+  // Only formats actually produced have entries. Size is in bytes.
+  // Saving is a percentage and can be negative for a larger output.
+  formats: Partial<Record<Formats, { size: number; saving: number }>>;
   // The tables of the input (decompressed, before instancing) and of the TTF every binary format was
   // encoded from, with their sizes in bytes; no tables when only SVG was built
   tables?: {
@@ -520,7 +609,7 @@ const result = await extract(font, {
   fontName: "inter-bold",
   engine: "subset",
   characters: text,
-  axes: { wght: 700 },
+  axes: { wght: 700, "*": "default" },
   rename: true,
   preset: "outline-render",
   formats: ["ttf"],
@@ -566,6 +655,10 @@ const missing = await findMissingCodePoints(font, translations.join("\n"), {
 ```
 
 ### Combining TrueType fonts
+
+Use `extract` with `donor` for one selection, or `mergeFonts` to build a reusable source for
+several selections. Both are available through the Node.js API only. The CLI and `.fontextrc.json`
+have no donor option.
 
 `mergeFonts(first, second): Promise<Buffer>` builds one TTF from two complete fonts or two subsets.
 Each `FontInput` can be a `Buffer`, `Uint8Array` or `ArrayBuffer`. The inputs stay unchanged.
@@ -733,7 +826,7 @@ still form through other substitutions.
   an `fi` ligature in Turkish. This also applies when using a donor.
   Verify representative words and combining marks with the intended renderer.
 
-Both APIs are available from the Node.js entry point. The merge path loads `ot-builder` on demand.
+The merge path loads `ot-builder` on demand.
 With the current lockfile it adds 39 installed production packages (about 2.9 MB on Linux).
 Ordinary extraction does not load it.
 
@@ -747,6 +840,8 @@ characters, unicode ranges and ligature letters (only code points the font maps)
 The icon engine rejects `split`.
 
 ```typescript
+import type { Formats, GlyphMeta, OptimizationReport, FontWarning } from "fontext";
+
 type FontChunk = Partial<Record<Formats, Buffer>> & {
   script: string; // "latin", "cyrillic", "old_italic"...; "unknown" (private use), "common"
   codePoints: number[]; // everything the chunk's font maps

@@ -12,11 +12,13 @@ ${c.bold}Common Options:${c.reset}
   ${c.cyan}-i${c.reset}, ${c.cyan}--input${c.reset} <path>        Path to the font file ${c.dim}(required)${c.reset}
   ${c.cyan}-o${c.reset}, ${c.cyan}--output${c.reset} <dir>        Output directory ${c.dim}(default: .)${c.reset}
   ${c.cyan}-n${c.reset}, ${c.cyan}--font-name${c.reset} <name>    Name for the output font ${c.dim}(required)${c.reset}
-  ${c.cyan}-f${c.reset}, ${c.cyan}--formats${c.reset} <list>      Output formats: ${c.dim}${VALID_FORMATS.join(", ")}${c.reset} ${c.dim}(default: all; subset: ttf,woff,woff2)${c.reset}
+  ${c.cyan}-f${c.reset}, ${c.cyan}--formats${c.reset} <list>      icon and convert default to ${c.dim}${VALID_FORMATS.join(", ")}${c.reset}
+                              subset defaults to ttf,woff,woff2 and also supports eot.
+                              subset skips svg in mixed lists and rejects svg alone.
       ${c.cyan}--engine${c.reset} <type>        Engine: ${c.dim}icon${c.reset} ${c.dim}(default)${c.reset} | ${c.dim}subset${c.reset} | ${c.dim}convert${c.reset}
       ${c.cyan}--safari-fix${c.reset}            Fix OS/2 and hhea tables for Safari compatibility
       ${c.cyan}--dry-run${c.reset}              Run without writing files ${c.dim}(preview output only)${c.reset}
-  ${c.cyan}-s${c.reset}, ${c.cyan}--silent${c.reset}              Suppress all output ${c.dim}(files still written)${c.reset}
+  ${c.cyan}-s${c.reset}, ${c.cyan}--silent${c.reset}              Suppress progress and summaries ${c.dim}(--json takes priority)${c.reset}
   ${c.cyan}-j${c.reset}, ${c.cyan}--json${c.reset}                Output result as JSON ${c.dim}(for CI/scripts)${c.reset}
       ${c.cyan}--watch${c.reset}               Watch the font and matched sources for changes
       ${c.cyan}--init${c.reset}                Create .fontextrc.json via interactive wizard
@@ -42,8 +44,9 @@ ${c.bold}Optimization:${c.reset}
       ${c.cyan}--glyph-names${c.reset}         Keep glyph names in post ${c.dim}(dropped by default)${c.reset}
       ${c.cyan}--desubroutinize${c.reset}      Inline CFF subroutines ${c.dim}(--no-desubroutinize keeps them)${c.reset}
       ${c.cyan}--notdef-outline${c.reset}      Keep the box of .notdef drawn for missing characters
-      ${c.cyan}--axes${c.reset} <list>          Pin axes or narrow ranges in subset and convert ${c.dim}(e.g. wght=700,wdth=75:100; *=default pins the rest)${c.reset}
-      ${c.cyan}--rename${c.reset}               Name the font after the pinned weight ${c.dim}(e.g. Bold for wght=700)${c.reset}
+      ${c.cyan}--axes${c.reset} <list>          Pin axes in any engine ${c.dim}(e.g. 'wght=700,*=default')${c.reset}
+                              subset and convert also accept ranges ${c.dim}(e.g. wdth=75:100)${c.reset}
+      ${c.cyan}--rename${c.reset}               Name the font after the pinned weight ${c.dim}(--no-rename disables a configured rename)${c.reset}
       ${c.cyan}--rename-family${c.reset} <name> New family name
       ${c.cyan}--rename-style${c.reset} <name>  New style name
       ${c.cyan}--split${c.reset} scripts       Also write a font per Unicode script: ${c.dim}<font-name>.<script>.<format>${c.reset}
@@ -67,7 +70,8 @@ ${c.bold}Convert Engine:${c.reset} ${c.dim}--engine convert (format conversion w
 
 ${c.bold}Config file:${c.reset}
   Create ${c.cyan}.fontextrc.json${c.reset} in your project root with default options.
-  CLI flags override config values. Searched upward from cwd.
+  Search starts in the working directory and continues upward.
+  In a single job, flags such as --formats override config values.
 
   ${c.dim}Example .fontextrc.json:${c.reset}
   ${c.dim}{ "input": "icons.woff2", "fontName": "my-icons",${c.reset}
@@ -76,10 +80,15 @@ ${c.bold}Config file:${c.reset}
   ${c.dim}Optimization keys: "preset", "hinting", "layoutFeatures" ("all", "default" or tags),${c.reset}
   ${c.dim}"nameIds", "nameLanguages", "dropTables", "keepTables", "glyphNames", "desubroutinize",${c.reset}
   ${c.dim}"notdefOutline", "axes" ({ "wght": 700, "wdth": { "min": 75, "max": 100 } }), "rename"${c.reset}
-  ${c.dim}(true or { "family", "style" }), "split"; also in batch entries.${c.reset}
+  ${c.dim}(true or { "family": "Brand", "style": "Bold" }) and "split".${c.reset}
 
-  ${c.dim}Also "preserveMetrics", "scan" (array of globs), "css", "scss", "types", "sprite", "glyphs".${c.reset}
-  ${c.dim}Batch mode — process multiple fonts:${c.reset}
+  ${c.dim}Also "preserveMetrics", "ignoreControls", "safariFix", "scan" (array of globs),${c.reset}
+  ${c.dim}"css", "scss", "types", "sprite" and "glyphs".${c.reset}
+
+  Batch entries override shared settings. Set job options such as formats in the file.
+  --input skips the batch and runs a single job.
+  Use --dry-run or top-level "dryRun" to preview every job.
+  Per-entry "dryRun" and "silent" are ignored. Files may be overwritten.
   ${c.dim}{ "output": "./fonts", "formats": ["woff2"],${c.reset}
   ${c.dim}  "batch": [${c.reset}
   ${c.dim}    { "input": "icons.woff2", "fontName": "icons", "ligatures": ["home"] },${c.reset}
@@ -88,7 +97,7 @@ ${c.bold}Config file:${c.reset}
 
 ${c.bold}Examples:${c.reset}
   ${c.dim}$${c.reset} fontext -i icons.woff2 -n my-icons -l home,search,menu -f woff2,ttf -o ./fonts
-  ${c.dim}$${c.reset} fontext -i icons.ttf -n my-icons -r "" -f woff2
+  ${c.dim}$${c.reset} fontext -i icons.ttf -n my-icons -r "$(node -p 'String.fromCodePoint(0xE88A)')" -f woff2
   ${c.dim}$${c.reset} fontext -i icons.ttf -n my-icons -u U+E000-U+E010 -f woff2
   ${c.dim}$${c.reset} fontext -i Roboto.ttf -n roboto-latin --engine subset -c "ABCabc" -f woff2
   ${c.dim}$${c.reset} fontext -i Roboto.ttf -n roboto-cyrillic --engine subset -u U+0400-U+04FF -f woff2
