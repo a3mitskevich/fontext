@@ -33,6 +33,7 @@ async function buildSubset(
     transform,
     script,
     axes: source.axes,
+    donorGpos: source.donorGpos,
   });
   const fonts = await encodeFromTtf(ttf, formats);
   const subsetted = await createFont(ttf);

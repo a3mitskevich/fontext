@@ -612,6 +612,10 @@ const { woff2, warnings } = await extract(latinTtf, {
 - `mergeFonts` scales ligature caret positions and GPOS adjustments in font units.
   Pixel corrections for specific sizes stay in pixels. HarfBuzz subsetting can discard
   these device corrections, including when a donor supplies the glyphs.
+- The merged font uses the first font's `name` table. Stylistic sets and character variants
+  keep their primary labels. The merge omits feature labels from the second font because
+  the same name IDs can refer to unrelated strings. Include the label IDs in `nameIds`
+  when subsetting to keep those strings.
 - CFF, collections, color glyphs, embedded bitmap strikes and AAT substitution tables are unsupported.
   The first font supplies the TrueType hint program, `MATH` and legacy `kern` tables.
   Instructions from the second font are discarded because they refer to its own hint program.
@@ -631,6 +635,9 @@ const { woff2, warnings } = await extract(latinTtf, {
   unsupported legacy subtables in a `legacy-kern` warning.
 - Selection is by code point. A shared character keeps the same source in every language.
   Substitutions and mark positioning spanning glyphs from different fonts may not work.
+  Renderers can switch off automatic mark placement for the entire font when GPOS is
+  present. The merge keeps the first font's GPOS and omits an empty donor GPOS when
+  the first font has none. Check marks even within one script if only one font has GPOS.
   A language system can have only one required feature per layout table. The merge rejects
   conflicting required feature tags in the same script and language.
   Verify representative words and combining marks with the intended renderer.

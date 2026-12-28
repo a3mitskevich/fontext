@@ -19,7 +19,7 @@ import {
   scaleDonor,
 } from "./merge-metrics";
 import { preserveVerticalDeltas } from "./merge-positioning";
-import { preserveVariations } from "./merge-variations";
+import { preserveFeatures } from "./merge-variations";
 import type { FontInput } from "./types";
 
 const TRUETYPE = 0x00_01_00_00;
@@ -194,8 +194,8 @@ async function combine(
   }
   checkScaledGlyphs(addition, Boolean(basis.vhea), Ot);
   const kernLoss = prepareLayout(basis, addition, original.tables.get("kern"), Ot.Gpos);
-  const restoreGsub = preserveVariations(basis.gsub, addition.gsub);
-  const restoreGpos = preserveVariations(basis.gpos, addition.gpos);
+  const restoreGsub = preserveFeatures(basis.gsub, addition.gsub);
+  const restoreGpos = preserveFeatures(basis.gpos, addition.gpos);
   CliProc.mergeFonts(basis, addition, Ot.ListGlyphStoreFactory, { preferOverride: false });
   // No glyphs were removed. Consolidation would rebuild variation regions a second time.
   restoreGsub?.(basis.gsub);
@@ -219,8 +219,9 @@ async function combine(
   if (!result.tables.has("glyf") && result.tables.get("loca")?.every((byte) => byte === 0)) {
     result.tables.set("glyf", Buffer.alloc(1));
   }
-  // Primary glyph indices remain valid for legacy kern. Keep its non-indexed metadata too.
-  for (const tag of ["kern", "gasp", "meta", "PCLT", "VDMX"]) {
+  // Primary glyph indices remain valid for legacy kern. Keep name records byte-for-byte.
+  // The reader decodes Windows encoding 10 as UTF-32 instead of UTF-16BE.
+  for (const tag of ["kern", "name", "gasp", "meta", "PCLT", "VDMX"]) {
     const data = original.tables.get(tag);
     if (data) {
       result.tables.set(tag, data);

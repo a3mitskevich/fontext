@@ -1,3 +1,17 @@
+import { createReader } from "./reader";
+import { sfntTable, withTable } from "./sfnt";
+
+/** When a chunk keeps no donor positioning, let the shaper position marks as before. */
+export function omitEmptyGpos(font: Uint8Array): Uint8Array {
+  const data = sfntTable(font, "GPOS");
+  if (!data) {
+    return font;
+  }
+  const reader = createReader(data, "GPOS");
+  const lookupList = reader.uint16(8);
+  return reader.uint16(lookupList) === 0 ? withTable(font, "GPOS", null) : font;
+}
+
 /** Each set bit in the value format contributes one 16-bit field to a ValueRecord. */
 function valueSize(format: number): number {
   let size = 0;

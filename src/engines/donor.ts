@@ -18,6 +18,7 @@ export interface SubsetSource extends SourceFont {
   /** Requested ligatures formed entirely by one of the inputs before merging. */
   readonly formed?: ReadonlySet<string>;
   readonly mergeWarnings?: readonly FontWarning[];
+  readonly donorGpos?: boolean;
 }
 
 function requested(selection: SubsetSelection): Set<number> {
@@ -160,6 +161,7 @@ export async function addDonor(
     content,
     available,
     formed,
+    donorGpos: !Object.hasOwn(primary.inputTables, "GPOS") && Boolean(sfntTable(content, "GPOS")),
     mergeWarnings: kernLoss ? kernLossWarnings(kernLoss) : warnings,
   };
 }

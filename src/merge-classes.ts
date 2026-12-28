@@ -3,8 +3,8 @@ import type { Ot } from "ot-builder";
 const IGNORE_BASE = 0x02;
 const IGNORE_LIGATURES = 0x04;
 const IGNORE_MARKS = 0x08;
-// UseMarkFilteringSet or MarkAttachmentType
-const FILTER_MARKS = 0x10 | 0xff_00;
+const USE_MARK_FILTERING_SET = 0x10;
+const FILTER_MARKS = USE_MARK_FILTERING_SET | 0xff_00;
 
 /** Before scaling, the decoded lookups are still in their original LookupList order. */
 function lookupFlags(font: Ot.Font, source: Ot.Sfnt) {
@@ -20,7 +20,13 @@ function lookupFlags(font: Ot.Font, source: Ot.Sfnt) {
         const offset = list + data.readUInt16BE(list + 2 + 2 * index);
         const flags = data.readUInt16BE(offset + 2);
         if (flags & (IGNORE_BASE | IGNORE_LIGATURES | IGNORE_MARKS | FILTER_MARKS)) {
-          result.push({ lookup, flags });
+          // MarkFilteringSet follows the array of subtable offsets.
+          const subtableCount = data.readUInt16BE(offset + 4);
+          const filter =
+            flags & USE_MARK_FILTERING_SET
+              ? font.gdef?.markGlyphSets?.[data.readUInt16BE(offset + 6 + 2 * subtableCount)]
+              : undefined;
+          result.push({ lookup, flags, filter });
         }
       }
     }
@@ -75,7 +81,7 @@ function expandIgnores(
   groups: Map<number, Ot.Glyph[]>,
   other: boolean,
 ) {
-  for (const { lookup, flags } of lookups) {
+  for (const { lookup, flags, filter } of lookups) {
     // A mark filter keeps its own subset of marks and excludes the other font's marks.
     const skip = other && (flags & FILTER_MARKS) !== 0 ? flags | IGNORE_MARKS : flags;
     for (const [bit, glyphs] of groups) {
@@ -83,6 +89,18 @@ function expandIgnores(
         lookup.ignoreGlyphs ??= new Set();
         for (const glyph of glyphs) {
           lookup.ignoreGlyphs.add(glyph);
+        }
+      }
+    }
+    // The reader intersects the filters. UseMarkFilteringSet overrides MarkAttachmentType.
+    // IgnoreMarks still takes precedence over both.
+    if (filter && !(skip & IGNORE_MARKS)) {
+      lookup.ignoreGlyphs ??= new Set();
+      for (const mark of groups.get(IGNORE_MARKS) ?? []) {
+        if (filter.has(mark)) {
+          lookup.ignoreGlyphs.delete(mark);
+        } else {
+          lookup.ignoreGlyphs.add(mark);
         }
       }
     }

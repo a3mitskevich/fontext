@@ -5,6 +5,7 @@ import type { FontTransform, FontWarning, Formats } from "../types";
 import { toSfnt } from "../font/container";
 import { applySafariFix } from "../safari";
 import { openFont } from "../font/font";
+import { omitEmptyGpos } from "../font/gpos";
 import { sfntTable } from "../font/sfnt";
 import type { Optimization } from "../optimization";
 import { layoutClosure } from "./closure";
@@ -169,6 +170,8 @@ async function subsetSfnt(
 
 export interface SubsetSettings {
   readonly optimization: Optimization;
+  /** A donor introduced GPOS into a primary that relied on fallback positioning. */
+  readonly donorGpos?: boolean;
   readonly safariFix?: boolean;
   readonly transform?: FontTransform;
   /** The script of the chunk being built, handed to the transform; undefined for the whole font. */
@@ -184,7 +187,7 @@ export interface SubsetSettings {
 export async function subsetToTtf(
   content: Buffer,
   selection: SubsetSelection,
-  { optimization, safariFix = false, transform, script, axes }: SubsetSettings,
+  { optimization, safariFix = false, transform, script, axes, donorGpos }: SubsetSettings,
 ): Promise<SubsetTtf> {
   const source = await toSfnt(content, decodeWoff2);
   const output = subsetOutputOf(optimization, isPinnedInstance(source, axes));
@@ -206,7 +209,8 @@ export async function subsetToTtf(
     ? { font: subset, warnings: [] }
     : await restoreKerning(source, subset);
   const { rename } = optimization;
-  const renamed = rename ? renameFont(font, source, rename, axes) : font;
+  const positioned = donorGpos ? omitEmptyGpos(font) : font;
+  const renamed = rename ? renameFont(positioned, source, rename, axes) : positioned;
   const ttf = Buffer.from(renamed.buffer, renamed.byteOffset, renamed.byteLength);
   const patched = safariFix ? applySafariFix(ttf) : ttf;
   return {
