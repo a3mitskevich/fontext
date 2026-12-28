@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { FontIo } from "ot-builder";
 import type * as fontext from "../src";
 import type { SubsetOption } from "../src";
-import { withGposKern, withRtlPairs } from "../test/merge-fixtures";
+import { sparseCmap, withGposKern, withPairValues, withRtlPairs } from "../test/merge-fixtures";
 
 const entry = "../dist/index.js";
 const built = (): Promise<typeof fontext> => import(entry);
@@ -73,6 +73,25 @@ test("Legacy kerning survives combining marks and right-to-left runs", async ({ 
     expect(await width(page, merged, text)).toBeCloseTo(reference, 0);
     expect(await width(page, filled, text)).toBeCloseTo(reference, 0);
   }
+});
+
+test("Overlapping pairs retain their original spacing in the browser", async ({ page }) => {
+  const { mergeFonts } = await built();
+  const first = asset("font-multi-ligature-lookups");
+  const input = withPairValues(scripts, "mixed");
+  const filled = await subset(first, { characters: "AVb", donor: { input } });
+  for (const font of [input, await mergeFonts(first, input), filled]) {
+    expect(await width(page, font, "AVA")).toBeCloseTo(1715, 0);
+    expect(await width(page, font, "AAV")).toBeCloseTo(1800, 0);
+  }
+});
+
+test("Browsers load sparse merged maps larger than a format 4 subtable", async ({ page }) => {
+  const { mergeFonts } = await built();
+  const first = sparseCmap(scripts, 0x34_00);
+  const second = sparseCmap(scripts, 0x60_00);
+  const merged = await mergeFonts(first, second);
+  expect(await width(page, merged, "\u3400\u6000")).toBeCloseTo(1200, 0);
 });
 
 test("Browsers can load merged fonts when the primary lacks post", async ({ page }) => {

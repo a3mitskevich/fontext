@@ -11,7 +11,7 @@ const LIGATURE_LOOKUP = 4;
 const EXTENSION_LOOKUP = 7;
 const LOOKUP_LIST_OFFSET = 8;
 
-function coverageGlyphs(reader: BinaryReader, offset: number): number[] {
+export function coverageGlyphs(reader: BinaryReader, offset: number, tag = "GSUB"): number[] {
   const format = reader.uint16(offset);
   const count = reader.uint16(offset + 2);
   if (format === 1) {
@@ -22,12 +22,14 @@ function coverageGlyphs(reader: BinaryReader, offset: number): number[] {
       const start = reader.uint16(offset + 4 + index * 6);
       const end = reader.uint16(offset + 6 + index * 6);
       if (end < start) {
-        throw new Error(`Malformed GSUB table: coverage range ${start}-${end} at offset ${offset}`);
+        throw new Error(
+          `Malformed ${tag} table: coverage range ${start}-${end} at offset ${offset}`,
+        );
       }
       return Array.from({ length: end - start + 1 }, (_unused, position) => start + position);
     }).flat();
   }
-  throw new Error(`Malformed GSUB table: unknown coverage format ${format} at offset ${offset}`);
+  throw new Error(`Malformed ${tag} table: unknown coverage format ${format} at offset ${offset}`);
 }
 
 function ligature(reader: BinaryReader, offset: number, first: number): LigatureRecord {

@@ -6,6 +6,80 @@ const BMP_END = 0xff_ff;
 const OS2_FIRST_CHAR_INDEX = 64;
 const OS2_UNICODE_RANGE_2 = 46;
 
+/** A format 12 group maps a consecutive run of code points to consecutive glyph IDs. */
+function fullEncoding(font: Ot.Font): Buffer {
+  const order = font.glyphs.decideOrder();
+  const mappings = [...(font.cmap?.unicode.entries() ?? [])].toSorted(([a], [b]) => a - b);
+  const data = Buffer.alloc(16 + 12 * mappings.length);
+  data.writeUInt16BE(12);
+  let length = 16;
+  let lastCode = -1;
+  let lastGlyph = -1;
+  for (const [cp, glyph] of mappings) {
+    const id = order.reverse(glyph);
+    if (length === 16 || cp !== lastCode + 1 || id !== lastGlyph + 1) {
+      data.writeUInt32BE(cp, length);
+      data.writeUInt32BE(id, length + 8);
+      length += 12;
+    }
+    data.writeUInt32BE(cp, length - 8);
+    lastCode = cp;
+    lastGlyph = id;
+  }
+  data.writeUInt32BE(length, 4);
+  data.writeUInt32BE((length - 16) / 12, 12);
+  return data.subarray(0, length);
+}
+
+/**
+ * The writer packs one subtable per format, sharing offsets across platforms. A sparse
+ * BMP union can overflow format 4's uint16 length. Even with a valid format 12 beside it,
+ * browsers reject the whole cmap. Keep only the full encoding and any variation sequences.
+ */
+export function fixLargeCmap(result: Ot.Sfnt, font: Ot.Font): void {
+  const data = result.tables.get("cmap");
+  if (!data || data.length <= BMP_END) {
+    return;
+  }
+  const offsets = new Map<number, number>();
+  for (let i = 0; i < data.readUInt16BE(2); i++) {
+    const offset = data.readUInt32BE(8 + 8 * i);
+    offsets.set(data.readUInt16BE(offset), offset);
+  }
+  const bmp = offsets.get(4);
+  if (bmp === undefined) {
+    return;
+  }
+  const next = Math.min(data.length, ...[...offsets.values()].filter((offset) => offset > bmp));
+  if (next - bmp <= BMP_END) {
+    return;
+  }
+  const full = offsets.get(12);
+  const vs = offsets.get(14);
+  const unicode =
+    full === undefined
+      ? fullEncoding(font)
+      : data.subarray(full, full + data.readUInt32BE(full + 4));
+  const variants =
+    vs === undefined ? Buffer.alloc(0) : data.subarray(vs, vs + data.readUInt32BE(vs + 2));
+  const count = vs === undefined ? 2 : 3;
+  const directory = Buffer.alloc(4 + 8 * count);
+  directory.writeUInt16BE(count, 2);
+  // Unicode, full repertoire
+  directory.writeUInt16BE(4, 6);
+  directory.writeUInt32BE(directory.length, 8);
+  if (vs !== undefined) {
+    // Unicode variation sequences
+    directory.writeUInt16BE(5, 14);
+    directory.writeUInt32BE(directory.length + unicode.length, 16);
+  }
+  // Windows, full repertoire
+  directory.writeUInt16BE(3, directory.length - 8);
+  directory.writeUInt16BE(10, directory.length - 6);
+  directory.writeUInt32BE(directory.length, directory.length - 4);
+  result.tables.set("cmap", Buffer.concat([directory, unicode, variants]));
+}
+
 /**
  * The writer wraps usFirstCharIndex and tests surrogate code units for bit 57.
  * https://learn.microsoft.com/typography/opentype/spec/os2#usfirstcharindex

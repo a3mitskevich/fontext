@@ -1,8 +1,10 @@
 import { FontIo, type Ot } from "ot-builder";
+import * as hb from "harfbuzzjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
 import { requiredSfntTable, withTable } from "../src/font/sfnt";
+import { sparseCmap } from "./merge-fixtures";
 import { extract, importFontext, multiLookupFont, scriptsFont, ttfOriginalFont } from "./setup";
 
 afterEach(() => {
@@ -19,6 +21,44 @@ function changeOutput(change: (font: Ot.Font) => void): void {
 }
 
 describe("mergeFonts integrity checks", () => {
+  it.each([
+    { supplementary: false, selector: "", formats: [12, 12] },
+    { supplementary: true, selector: "\u{E0100}", formats: [12, 14, 12] },
+  ])(
+    "keeps an oversized BMP union reusable with supplementary mappings $supplementary",
+    async ({ supplementary, selector, formats }) => {
+      const { mergeFonts } = await importFontext();
+      const first = sparseCmap(scriptsFont, 0x34_00);
+      const second = sparseCmap(scriptsFont, 0x60_00, supplementary);
+      const primary = await openFont(first);
+      const donor = await openFont(second);
+      const points = [...primary.codePoints, ...donor.codePoints];
+      const characters = points.map((cp) => String.fromCodePoint(cp)).join("") + selector;
+      const options = {
+        engine: "subset",
+        fontName: "Sparse",
+        formats: ["ttf"],
+        characters,
+      } satisfies SubsetOption;
+      const merged = await mergeFonts(first, second);
+      const cmap = Buffer.from(requiredSfntTable(merged, "cmap"));
+      // HarfBuzz shaping accepts a wrapped length that browser sanitizers reject.
+      const written = Array.from({ length: cmap.readUInt16BE(2) }, (_, i) =>
+        cmap.readUInt16BE(cmap.readUInt32BE(8 + 8 * i)),
+      );
+      expect(written).toEqual(formats);
+      const reused = await extract(merged, options);
+      const filled = await extract(first, { ...options, donor: { input: second } });
+      for (const data of [merged, reused.ttf, filled.ttf]) {
+        expect.assert(data);
+        const font = await openFont(data);
+        expect(font.codePoints).toEqual(points);
+        const instance = new hb.Font(new hb.Face(new hb.Blob(data), 0));
+        expect(instance.variationGlyph(0x60_00, 0xe_01_00)).toBe(font.glyphForCodePoint(0x2_00_00));
+      }
+    },
+  );
+
   it("reports supplementary Unicode coverage in OS/2 even without any BMP glyphs", async () => {
     const { mergeFonts } = await importFontext();
     const options = {
