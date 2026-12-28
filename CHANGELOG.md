@@ -260,7 +260,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 * add CLI interface ([43923cd](https://github.com/a3mitskevich/fontext/commit/43923cd4810e2d399078f3ab65bc70f997542ef5))
 
-## [1.4.0](https://github.com/a3mitskevich/fontext/compare/fontext-v1.3.0...fontext-v1.4.0) (2026-03-22)
+## [1.4.0](https://github.com/a3mitskevich/fontext/compare/07e2ffb141dda9b9282ef62cd7b9631f6daaaf62...fontext-v1.4.0) (2026-03-22)
 
 
 ### Features

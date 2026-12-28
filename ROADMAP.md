@@ -1,10 +1,18 @@
 # Roadmap
 
-## Delivery plan — 2026-12-20
+## Released in 2.2.0 — 2026-12-28
 
-The feature stack ends at #105. It includes the output controls in phase 21, opt-in icon metrics
+[PR #111](https://github.com/a3mitskevich/fontext/pull/111) delivered the two TrueType operations
+in [phase 22](#phase-22--combining-truetype-fonts). Use `mergeFonts` to build a reusable source
+and `subset` with `donor` to fill gaps in a single selection.
+[PR #112](https://github.com/a3mitskevich/fontext/pull/112) shipped [fontext 2.2.0](https://github.com/a3mitskevich/fontext/releases/tag/fontext-v2.2.0).
+Icon-specific selection and duplicate rejection remain open in 20.9.
+
+## Release history for 2.1.0 — 2026-12-20
+
+The feature stack ended at #105. It included the output controls in phase 21, opt-in icon metrics
 for #108, source scanning, asset generation and Vite. Merging icon fonts stays in the backlog (20.9).
-Safari on macOS passed according to the separate test report. Release approval is tracked in #100.
+Safari on macOS passed according to the separate test report.
 
 ### Pull requests
 
@@ -16,7 +24,7 @@ Safari on macOS passed according to the separate test report. Release approval i
 | [#103](https://github.com/a3mitskevich/fontext/pull/103) | `9c85193` | Hinting, layout features, names, dropped tables and `transform`. | CI passed. #105 replaces the interim `target` API with `preset`. |
 | [#104](https://github.com/a3mitskevich/fontext/pull/104) | `736124f` | `split: "scripts"` for subset and convert, chunk files, ranges, reports and warnings. | CI passed. CSS loading and the README fallback callback passed in browsers and Rive respectively. |
 | [#105](https://github.com/a3mitskevich/fontext/pull/105) | [Final checks](https://github.com/a3mitskevich/fontext/pull/105/checks) | Output controls, variable fonts, presets and phase 20 tooling. | CFF renaming, glyph-indexed tables, Rive rendering and Vite HMR verified. |
-| [#100](https://github.com/a3mitskevich/fontext/pull/100) | Release Please | Generated release notes and version bump. | Review separately before publishing to npm. |
+| [#100](https://github.com/a3mitskevich/fontext/pull/100) | `02003cf` | Release notes and version bump. | Published [2.1.0](https://github.com/a3mitskevich/fontext/releases/tag/fontext-v2.1.0). |
 
 The browser and runtime checks below cover the combined changes. Rebase and follow-up tests leave
 the implementation from `71ebe14` unchanged.
@@ -66,8 +74,7 @@ the implementation from `71ebe14` unchanged.
       a failed WASM load. Integrate #101 → #102 → #103 → #104 with fresh CI after each base change.
 - [x] Rebase #105 onto the resulting `main`. Compare its implementation with `71ebe14`.
       The only additions after that revision are tests and this roadmap update.
-- [ ] **Release** — review the generated version and changelog in #100 after the feature PRs.
-      Ship #103–105 together so only `preset` reaches npm. Merging #100 can publish the package.
+- [x] **Release** — #100 shipped #103–105 together in 2.1.0. The published API uses `preset`.
 
 ## Phase 1 — Documentation & Structure
 

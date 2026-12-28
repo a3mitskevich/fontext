@@ -75,7 +75,7 @@ export async function runInit(): Promise<void> {
     const engine = engineMap[engineChoice] ?? "icon";
 
     const formatsChoice = await prompter.ask(
-      `Formats — 1) woff2,ttf ${c.dim}(default)${c.reset}  2) all  3) custom`,
+      `Formats — 1) woff2,ttf ${c.dim}(default)${c.reset}  2) all  3) custom (SVG font output requires icon or convert)`,
       "1",
     );
     let formats: string[];
