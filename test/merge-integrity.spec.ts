@@ -1,9 +1,10 @@
 import { FontIo, type Ot } from "ot-builder";
 import * as hb from "harfbuzzjs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
 import { requiredSfntTable, withTable } from "../src/font/sfnt";
+import type { readUnicodeFont } from "../src/merge-cmap";
 import { sparseCmap } from "./merge-fixtures";
 import { extract, importFontext, multiLookupFont, scriptsFont, ttfOriginalFont } from "./setup";
 
@@ -21,6 +22,11 @@ function changeOutput(change: (font: Ot.Font) => void): void {
 }
 
 describe("mergeFonts integrity checks", () => {
+  it("keeps the decoded font type independent of ot-builder's internal glyph store", () => {
+    // Inferring ListStore breaks declaration emit with a symlinked node_modules (TS2883).
+    expectTypeOf<ReturnType<typeof readUnicodeFont>["glyphs"]>().toEqualTypeOf<Ot.Font["glyphs"]>();
+  });
+
   it.each([
     { supplementary: false, selector: "", formats: [12, 12] },
     { supplementary: true, selector: "\u{E0100}", formats: [12, 14, 12] },

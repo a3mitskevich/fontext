@@ -1,11 +1,12 @@
 import * as hb from "harfbuzzjs";
 import { FontIo } from "ot-builder";
 import { describe, expect, it } from "vitest";
-import type { SubsetOption } from "../src";
+import type { MinifyOption, SubsetOption } from "../src";
 import { requiredSfntTable, withTable } from "../src/font/sfnt";
 import { withPairValues } from "./merge-fixtures";
 import { advance } from "./merge-shaping";
 import { extract, importFontext, multiLookupFont, scriptsFont, variableFont } from "./setup";
+import { withRecordPastEnd } from "./ttf-utils";
 
 const options: SubsetOption = { engine: "subset", formats: ["ttf"], fontName: "Shaping" };
 
@@ -18,6 +19,16 @@ async function fill(first: Buffer, second: Buffer, hinting = true) {
   });
   expect.assert(ttf);
   return ttf;
+}
+
+function legacyStat() {
+  // Version 1.0 has no elidedFallbackNameID, so both arrays start two bytes earlier.
+  const original = requiredSfntTable(variableFont, "STAT");
+  const stat = Buffer.concat([original.subarray(0, 18), original.subarray(20)]);
+  stat.writeUInt16BE(0, 2);
+  stat.writeUInt32BE(stat.readUInt32BE(8) - 2, 8);
+  stat.writeUInt32BE(stat.readUInt32BE(14) - 2, 14);
+  return { original, stat, input: Buffer.from(withTable(variableFont, "STAT", stat)) };
 }
 
 describe("merged shaping and style metadata", () => {
@@ -90,15 +101,39 @@ describe("merged shaping and style metadata", () => {
     expect(output.subarray(20)).toEqual(stat.subarray(18));
   });
 
+  it.each([
+    { engine: "icon", ligatures: ["fi"] },
+    { engine: "subset", characters: "AV" },
+    { engine: "convert" },
+  ] satisfies Partial<MinifyOption>[])(
+    "tolerates an unreadable STAT record in $engine",
+    async (selection) => {
+      const damaged = withRecordPastEnd(variableFont, "STAT");
+      const without = withTable(variableFont, "STAT", null);
+      const request = { ...options, ...selection };
+      const reference = await extract(without, request);
+      const result = await extract(damaged, request);
+      expect(result.meta).toEqual(reference.meta);
+      expect(result.report.tables?.input.STAT).toBe(requiredSfntTable(variableFont, "STAT").length);
+    },
+  );
+
+  it.each([
+    { characters: "AV", donor: undefined },
+    { characters: "AVb", donor: { input: multiLookupFont } },
+  ])(
+    "keeps the legacy kern warning with STAT 1.0 for $characters",
+    async ({ characters, donor }) => {
+      const damaged = withRecordPastEnd(legacyStat().input, "kern");
+      const result = await extract(damaged, { ...options, characters, donor });
+      expect(result.warnings.map(({ code }) => code)).toEqual(["legacy-kern"]);
+      expect(result.meta.map(({ name }) => name)).toEqual([...characters]);
+    },
+  );
+
   it("preserves STAT 1.0 from the primary and ignores the donor's style records", async () => {
     const { mergeFonts } = await importFontext();
-    // Version 1.0 has no elidedFallbackNameID, so both arrays start two bytes earlier.
-    const original = requiredSfntTable(variableFont, "STAT");
-    const stat = Buffer.concat([original.subarray(0, 18), original.subarray(20)]);
-    stat.writeUInt16BE(0, 2);
-    stat.writeUInt32BE(stat.readUInt32BE(8) - 2, 8);
-    stat.writeUInt32BE(stat.readUInt32BE(14) - 2, 14);
-    const input = Buffer.from(withTable(variableFont, "STAT", stat));
+    const { original, stat, input } = legacyStat();
     const merged = await mergeFonts(input, multiLookupFont);
     expect(requiredSfntTable(merged, "STAT")).toEqual(stat);
     const reused = await extract(merged, { ...options, characters: "Ab" });
