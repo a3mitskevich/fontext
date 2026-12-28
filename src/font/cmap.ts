@@ -1,3 +1,14 @@
+/** HarfBuzz can shape with other encoding records that its subsetter skips. */
+function subsetEncoding(platform: number, encoding: number, format: number | undefined) {
+  if (platform === 0) {
+    return (format === 4 && encoding === 3) || (format === 12 && encoding === 4);
+  }
+  if (platform === 3) {
+    return (format === 4 && encoding === 1) || (format === 12 && encoding === 10);
+  }
+  return false;
+}
+
 /** Inspect encoding records without taking over HarfBuzz's choice of the nominal subtable. */
 export function cmapFormats(data: Uint8Array) {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -30,12 +41,14 @@ export function cmapFormats(data: Uint8Array) {
         start = Math.min(start, view.getUint32(offset + 16));
         end = Math.min(0x10_ff_ff, Math.max(end, view.getUint32(last - 8)));
       }
-    } else if (format === 4 || format === 12) {
+    } else if (subsetEncoding(platform, encoding, format)) {
       standard = true;
-    } else if (format === 0 || format === 6 || format === 10) {
+    } else if (format === 0 || format === 4 || format === 6 || format === 10 || format === 12) {
       legacy = true;
-      // An auxiliary Macintosh map must not trigger rewriting a regular Unicode font.
-      unicodeFallback ||= platform === 0 || platform === 3;
+      // Skip auxiliary Macintosh and deprecated Unicode maps when a standard map wins.
+      unicodeFallback ||=
+        (platform === 0 && encoding >= 3 && encoding !== 5) ||
+        (platform === 3 && (encoding === 0 || encoding === 1 || encoding === 10));
     }
   }
   const manyToOne = end >= start ? { start, end } : undefined;
