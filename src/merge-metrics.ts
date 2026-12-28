@@ -2,6 +2,26 @@ import type * as Builder from "ot-builder";
 import type { Ot } from "ot-builder";
 import { scalePositioning } from "./merge-positioning";
 
+export const LEGACY_OS2_LENGTH = 68;
+
+/**
+ * Legacy TrueType OS/2 version 0 can end at usLastCharIndex. Both hb-subset and
+ * ot-builder expect the longer version. Use the existing hhea line metrics and
+ * nonnegative Windows distances from the baseline for the five absent fields.
+ * https://learn.microsoft.com/typography/opentype/spec/os2#version-0
+ */
+export function expandLegacyOs2(os2?: Uint8Array, hhea?: Uint8Array): Buffer | undefined {
+  if (os2?.length !== LEGACY_OS2_LENGTH || os2[0] || os2[1] || !hhea || hhea.length < 10) {
+    return;
+  }
+  const result = Buffer.alloc(78);
+  result.set(os2);
+  result.set(hhea.subarray(4, 10), 68);
+  result.writeUInt16BE(Math.max(0, result.readInt16BE(68)), 74);
+  result.writeUInt16BE(Math.max(0, -result.readInt16BE(70)), 76);
+  return result;
+}
+
 /** USE_MY_METRICS takes the horizontal origin from a component, which can itself be composite. */
 function outlineOrigins(glyphs: Iterable<Ot.Glyph>, { Glyph, Var }: typeof Ot) {
   const origins = new Map<Ot.Glyph, number>();

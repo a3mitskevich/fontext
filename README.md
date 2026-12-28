@@ -561,6 +561,8 @@ exceed the 65,535-byte limit of format 4 or have many aliases for the same glyph
 This keeps every code point in a format 13 range, even when thousands share one glyph.
 Before subsetting or pinning axes, Fontext converts nominal maps in formats 0, 6, 10 and 13
 to format 12 and preserves any format 14 variation sequences.
+For a legacy 68-byte `OS/2` version 0 table, Fontext fills the missing line metrics from
+`hhea` before merging or subsetting. The input report still shows the original table size.
 
 ```typescript
 import { extract, mergeFonts } from "fontext";

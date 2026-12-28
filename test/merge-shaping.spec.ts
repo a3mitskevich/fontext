@@ -2,6 +2,7 @@ import * as hb from "harfbuzzjs";
 import { FontIo } from "ot-builder";
 import { describe, expect, it } from "vitest";
 import type { MinifyOption, SubsetOption } from "../src";
+import { openFont } from "../src/font/font";
 import { requiredSfntTable, withTable } from "../src/font/sfnt";
 import { withPairValues } from "./merge-fixtures";
 import { advance } from "./merge-shaping";
@@ -30,6 +31,50 @@ function legacyStat() {
   stat.writeUInt32BE(stat.readUInt32BE(14) - 2, 14);
   return { original, stat, input: Buffer.from(withTable(variableFont, "STAT", stat)) };
 }
+
+function shortOs2() {
+  const os2 = Buffer.from(requiredSfntTable(scriptsFont, "OS/2").subarray(0, 68));
+  os2.writeUInt16BE(0);
+  const hhea = Buffer.from(requiredSfntTable(scriptsFont, "hhea"));
+  hhea.writeInt16BE(925, 4);
+  hhea.writeInt16BE(-225, 6);
+  hhea.writeInt16BE(30, 8);
+  return Buffer.from(withTable(withTable(scriptsFont, "OS/2", os2), "hhea", hhea));
+}
+
+describe("legacy OS/2 version 0", () => {
+  const legacy = shortOs2();
+
+  it.each([
+    ["primary", legacy, multiLookupFont, [925, -225, 30, 925, 225]],
+    ["donor", multiLookupFont, legacy, [800, -200, 0, 800, 200]],
+  ] as const)("accepts a 68-byte OS/2 in the %s", async (_, first, second, metrics) => {
+    const { mergeFonts } = await importFontext();
+    const filled = await extract(first, {
+      ...options,
+      characters: "Ab",
+      donor: { input: second },
+    });
+    expect(filled.report.tables?.input["OS/2"]).toBe(requiredSfntTable(first, "OS/2").length);
+    for (const data of [await mergeFonts(first, second), filled.ttf]) {
+      expect.assert(data);
+      const font = await openFont(data);
+      expect(font.codePoints).toEqual(expect.arrayContaining([65, 98]));
+      expect(font.advanceHeight(0)).toBe(metrics[0] - metrics[1]);
+      const os2 = Buffer.from(requiredSfntTable(data, "OS/2"));
+      expect([68, 70, 72, 74, 76].map((at) => os2.readInt16BE(at))).toEqual(metrics);
+    }
+    expect(legacy).toEqual(shortOs2());
+  });
+
+  it("keeps the ordinary subset when the legacy primary covers the request", async () => {
+    const selection = { ...options, characters: "AV" };
+    const ordinary = await extract(legacy, selection);
+    const covered = await extract(legacy, { ...selection, donor: { input: multiLookupFont } });
+    expect(ordinary.report.tables?.output["OS/2"]).toBe(78);
+    expect(covered).toStrictEqual(ordinary);
+  });
+});
 
 describe("merged shaping and style metadata", () => {
   it.each([

@@ -2,8 +2,9 @@ import type { Axes, TableSizes } from "../types";
 import { toSfnt } from "../font/container";
 import { openFont, type VariationAxis } from "../font/font";
 import { MalformedFontError } from "../font/reader";
-import { sfntTable, withTable } from "../font/sfnt";
+import { emptyTruncatedTables, sfntTable, withTable } from "../font/sfnt";
 import { prepareSubsetCmap } from "../merge-cmap";
+import { expandLegacyOs2, LEGACY_OS2_LENGTH } from "../merge-metrics";
 import { decodeWoff2 } from "../woff2";
 import type { InstanceAxes } from "./hb-subset";
 import { instanceFont, resolveAxes } from "./instance";
@@ -78,7 +79,13 @@ export async function loadSource(input: Buffer, axes: Axes | undefined): Promise
   const font = await openFont(sfnt);
   const { axes: inputAxes } = font;
   const inputTables = tableSizes(sfnt);
-  const mapped = prepareSubsetCmap(sfnt, font);
+  let mapped = prepareSubsetCmap(sfnt, font);
+  if (inputTables["OS/2"] === LEGACY_OS2_LENGTH) {
+    const os2 = expandLegacyOs2(sfntTable(sfnt, "OS/2"), sfntTable(sfnt, "hhea"));
+    if (os2) {
+      mapped = withTable(emptyTruncatedTables(mapped), "OS/2", os2);
+    }
+  }
   const source = inputTables.STAT ? prepareStat(mapped) : mapped;
   const isInstanced = axes !== undefined && Object.keys(axes).length > 0;
   const instanceAxes = isInstanced ? resolveAxes(inputAxes, axes) : {};
