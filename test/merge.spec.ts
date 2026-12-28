@@ -38,6 +38,38 @@ function advance(bytes: Buffer, text: string, language?: string): number {
 }
 
 describe("mergeFonts", () => {
+  it("uses the actual side bearing when the static head flags claim a zero origin", async () => {
+    const { mergeFonts } = await importFontext();
+    // Each glyph in the scripts fixture has a long hmtx record.
+    // As in DejaVu, the bearing can differ from xMin even with bit 1 of head.flags set.
+    const original = await openFont(scriptsFont);
+    const omega = Number(original.glyphForCodePoint(0x03_a9));
+    const metrics = Buffer.from(requiredSfntTable(scriptsFont, "hmtx"));
+    const bearing = 4 * omega + 2;
+    metrics.writeInt16BE(metrics.readInt16BE(bearing) - 125, bearing);
+    const input = Buffer.from(withTable(scriptsFont, "hmtx", metrics));
+    const before = await openFont(input);
+    const expected = before.svgPath(omega);
+    expect(expected).not.toBe(original.svgPath(omega));
+    const filled = await extract(multiLookupFont, {
+      ...options,
+      characters: "bΩ",
+      donor: { input },
+    });
+    for (const data of [
+      await mergeFonts(input, multiLookupFont),
+      await mergeFonts(multiLookupFont, input),
+      await mergeFonts(variableFont, input),
+      filled.ttf as Buffer,
+    ]) {
+      const font = await openFont(data);
+      const id = Number(font.glyphForCodePoint(0x03_a9));
+      expect(font.svgPath(id)).toBe(expected);
+      expect(font.advanceWidth(id)).toBe(600);
+    }
+    expect(Buffer.from(requiredSfntTable(input, "head")).readUInt16BE(16) & 2).toBe(2);
+  });
+
   it("keeps the first cmap, line metrics and axes, scales additions and leaves both inputs untouched", async () => {
     const { mergeFonts } = await importFontext();
     const first = Buffer.from(variableFont);

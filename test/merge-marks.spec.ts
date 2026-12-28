@@ -36,7 +36,71 @@ function extraMark() {
   return encode(donor);
 }
 
+/** Only the dot above blocks the fi ligature. */
+function filteredLigature(filter: "class" | "set") {
+  const font = decode(scriptsFont);
+  const acute = mapped(font, 0x03_01);
+  const dot = mapped(font, 0x03_a9);
+  font.cmap?.unicode.delete(0x03_a9);
+  font.cmap?.unicode.set(0x03_07, dot);
+  font.gdef = new Ot.Gdef.Table();
+  font.gdef.glyphClassDef = new Map([
+    [acute, Ot.Gdef.GlyphClass.Mark],
+    [dot, Ot.Gdef.GlyphClass.Mark],
+  ]);
+  if (filter === "class") {
+    font.gdef.markAttachClassDef = new Map([[dot, 1]]);
+  } else {
+    font.gdef.markGlyphSets = [new Set([dot])];
+  }
+  expect.assert(font.gsub);
+  font.gsub.lookups[0].ignoreGlyphs = new Set([acute]);
+  return encode(font);
+}
+
 describe("merged glyph classes", () => {
+  it("keeps class zero unassigned when HarfBuzz writes a gap in the donor's classes", async () => {
+    const font = decode(multiLookupFont);
+    const marks = [98, 99, 100].map((cp) => mapped(font, cp));
+    font.cmap?.unicode.clear();
+    marks.forEach((mark, i) => font.cmap?.unicode.set(0x03_00 + i * 2, mark));
+    font.gdef = new Ot.Gdef.Table();
+    font.gdef.glyphClassDef = new Map(marks.map((mark) => [mark, Ot.Gdef.GlyphClass.Mark]));
+    font.gdef.markAttachClassDef = new Map([
+      [marks[0], 1],
+      [marks[2], 2],
+    ]);
+    const first = filteredLigature("class");
+    const result = await extract(first, {
+      ...options,
+      characters: "fi\u0301\u0307\u0300\u0302\u0304",
+      donor: { input: encode(font) },
+      split: "scripts",
+    } satisfies SubsetOption);
+    for (const data of [first, result.ttf as Buffer, result.chunks?.[0].ttf as Buffer]) {
+      expect(advances(data, "f\u0301i")).toEqual([600, 0]);
+      expect(advances(data, "f\u0307i")).toEqual([600, 0, 600]);
+    }
+  });
+
+  it("keeps a selective filter when the primary already uses attachment class 255", async () => {
+    const { mergeFonts } = await importFontext();
+    const font = decode(extraMark());
+    expect.assert(font.gdef);
+    font.gdef.markAttachClassDef = new Map([[mapped(font, 0x03_00), 255]]);
+    const first = encode(font);
+    const second = filteredLigature("class");
+    const filled = await extract(first, {
+      ...options,
+      characters: "fi\u0301\u0307\u0300",
+      donor: { input: second },
+    });
+    for (const data of [second, await mergeFonts(first, second), filled.ttf as Buffer]) {
+      expect(advances(data, "f\u0301i")).toEqual([600, 0]);
+      expect(advances(data, "f\u0307i")).toEqual([600, 0, 600]);
+    }
+  });
+
   it("keeps IgnoreMarks in substitutions and positioning when only one side has lookups", async () => {
     const { mergeFonts } = await importFontext();
     const font = decode(scriptsFont);
@@ -81,20 +145,7 @@ describe("merged glyph classes", () => {
 
   it("preserves a selective mark filter when the other input adds marks", async () => {
     const { mergeFonts } = await importFontext();
-    const font = decode(scriptsFont);
-    const acute = mapped(font, 0x03_01);
-    const dot = mapped(font, 0x03_a9);
-    font.cmap?.unicode.delete(0x03_a9);
-    font.cmap?.unicode.set(0x03_07, dot);
-    font.gdef = new Ot.Gdef.Table();
-    font.gdef.glyphClassDef = new Map([
-      [acute, Ot.Gdef.GlyphClass.Mark],
-      [dot, Ot.Gdef.GlyphClass.Mark],
-    ]);
-    font.gdef.markGlyphSets = [new Set([dot])];
-    expect.assert(font.gsub);
-    font.gsub.lookups[0].ignoreGlyphs = new Set([acute]);
-    const input = encode(font);
+    const input = filteredLigature("set");
     for (const data of [
       input,
       await mergeFonts(input, extraMark()),

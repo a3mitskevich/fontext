@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type * as Builder from "ot-builder";
 import type { Ot } from "ot-builder";
 import { openFont, type Font } from "./font/font";
 import { sortPairSets } from "./font/gpos";
@@ -21,10 +22,14 @@ import type { FontInput } from "./types";
 
 const TRUETYPE = 0x00_01_00_00;
 const MAX_GLYPHS = 0xff_ff;
+const HEAD_FLAGS = 16;
 const UNSUPPORTED = ["CFF ", "CFF2", "COLR", "SVG ", "sbix", "CBDT", "EBDT", "morx", "mort"];
+const REQUIRED = ["head", "maxp", "cmap", "hhea", "hmtx", "glyf", "loca"];
+const REQUIRED_PRIMARY = [...REQUIRED, "name", "OS/2"];
+type FontRole = "first" | "second" | "primary" | "donor" | "merged";
 
 /** Reject unsupported outlines and glyph-indexed artwork before a subset can discard them. */
-export function assertMergeInput(bytes: Buffer, role: string): void {
+export function assertMergeInput(bytes: Buffer, role: FontRole): void {
   if (
     bytes.length < 12 ||
     (bytes.readUInt32BE(0) !== TRUETYPE && bytes.toString("latin1", 0, 4) !== "true")
@@ -36,7 +41,8 @@ export function assertMergeInput(bytes: Buffer, role: string): void {
   if (unsupported) {
     throw new Error(`Cannot merge the ${role} font with a ${unsupported.trim()} table`);
   }
-  for (const tag of ["head", "maxp", "cmap", "hhea", "hmtx", "glyf", "loca"]) {
+  const required = role === "second" || role === "donor" ? REQUIRED : REQUIRED_PRIMARY;
+  for (const tag of required) {
     if (!sfntTable(bytes, tag)) {
       throw new Error(`Cannot merge the ${role} font without its ${tag} table`);
     }
@@ -131,6 +137,17 @@ interface MergedFont {
   readonly kernLoss: KernLoss | MalformedFontError | undefined;
 }
 
+function readMergeFont(sfnt: Ot.Sfnt, { FontIo, Ot }: typeof Builder) {
+  // Some static fonts (including DejaVu) set bit 1 despite individual xMin/lsb differences.
+  // Read origins from glyf and hmtx like HarfBuzz. The writer recomputes this bit on output.
+  const head = sfnt.tables.get("head");
+  if (head && !sfnt.tables.has("fvar")) {
+    const flags = head.readUInt16BE(HEAD_FLAGS) & ~Ot.Head.Flags.LeftSidebearingAtX0;
+    head.writeUInt16BE(flags, HEAD_FLAGS);
+  }
+  return FontIo.readFont(sfnt, Ot.ListGlyphStoreFactory);
+}
+
 async function combine(
   primary: Buffer,
   secondary: Buffer,
@@ -147,8 +164,8 @@ async function combine(
   const math = original.tables.get("MATH");
   original.tables.delete("MATH");
   other.tables.delete("MATH");
-  const basis = FontIo.readFont(original, Ot.ListGlyphStoreFactory);
-  const addition = FontIo.readFont(other, Ot.ListGlyphStoreFactory);
+  const basis = readMergeFont(original, builder);
+  const addition = readMergeFont(other, builder);
   useUnicodeMap(basis, first, original);
   useUnicodeMap(addition, second, other);
   prepareGlyphClasses(basis, addition, original, other, Ot.Gdef);
@@ -184,6 +201,8 @@ async function combine(
   } else if (basis.post) {
     basis.post = { ...basis.post, majorVersion: 3, minorVersion: 0 };
   }
+  // Browsers require post even when neither input provides glyph names.
+  basis.post ??= new Ot.Post.Table(3, 0);
   const result = FontIo.writeFont(basis);
   checkPostNames(result.tables.get("post"));
   sortPairSets(result.tables.get("GPOS"));

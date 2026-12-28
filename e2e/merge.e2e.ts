@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { FontIo } from "ot-builder";
 import type * as fontext from "../src";
 import type { SubsetOption } from "../src";
 import { withGposKern } from "../test/merge-fixtures";
@@ -58,6 +59,18 @@ test("Merged fonts keep primary ligatures and kerning alongside donor features",
   for (const font of [await mergeFonts(scripts, pairs), kerning]) {
     expect(await width(page, font, "AV")).toBeCloseTo(firstWidth, 0);
     expect(await width(page, font, "bc")).toBeCloseTo(1150, 0);
+  }
+});
+
+test("Browsers can load merged fonts when the primary lacks post", async ({ page }) => {
+  const { mergeFonts } = await built();
+  const source = FontIo.readSfntOtf(scripts);
+  source.tables.delete("post");
+  const first = FontIo.writeSfntOtf(source);
+  const input = asset("font-multi-ligature-lookups");
+  const filled = await subset(first, { characters: "Ab", donor: { input } });
+  for (const font of [await mergeFonts(first, input), filled]) {
+    expect(await width(page, font, "Ab")).toBeCloseTo(1200, 0);
   }
 });
 

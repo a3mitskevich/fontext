@@ -90,6 +90,39 @@ function expandIgnores(
 }
 
 /**
+ * The ot-builder merger adds the primary's largest class number to every entry in the donor.
+ * Zero means unassigned, even when stored explicitly in a format 1 ClassDef.
+ * LookupFlag has only eight bits for the class. Give the writer an equivalent
+ * mark filtering set for any class it could no longer encode after the shift.
+ */
+function prepareMarkAttachments(first: Ot.Font, second: Ot.Font) {
+  const primary = first.gdef?.markAttachClassDef;
+  const donor = second.gdef;
+  if (!primary?.size || !donor?.markAttachClassDef) {
+    return;
+  }
+  let offset = 0;
+  for (const value of primary.values()) {
+    offset = Math.max(offset, value);
+  }
+  const filters = new Map<number, Set<Ot.Glyph>>();
+  for (const [glyph, value] of donor.markAttachClassDef) {
+    if (value === 0) {
+      donor.markAttachClassDef.delete(glyph);
+    } else if (offset + value > 0xff) {
+      const filter = filters.get(value) ?? new Set<Ot.Glyph>();
+      filter.add(glyph);
+      filters.set(value, filter);
+      donor.markAttachClassDef.delete(glyph);
+    }
+  }
+  if (filters.size > 0) {
+    donor.markGlyphSets ??= [];
+    donor.markGlyphSets.push(...filters.values());
+  }
+}
+
+/**
  * The writer encodes flag bits from sets of ignored glyphs. It only expands those sets
  * when both inputs have the layout table. A donor with only GDEF also grows the classes.
  */
@@ -112,6 +145,7 @@ export function prepareGlyphClasses(
   }
   const a = groupByFlag(glyphClasses(first, Gdef), Gdef);
   const b = groupByFlag(glyphClasses(second, Gdef), Gdef);
+  prepareMarkAttachments(first, second);
   expandIgnores(left, a, false);
   expandIgnores(left, b, true);
   expandIgnores(right, b, false);
