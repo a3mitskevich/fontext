@@ -147,7 +147,11 @@ function restoreDefaults(cmap: Ot.Cmap.Table, data: Buffer, offset: number): voi
 }
 
 /** Use HarfBuzz's nominal map for both generated glyph names and Unicode coverage. */
-export function readUnicodeFont(original: Ot.Sfnt, source: Font, { FontIo, Ot }: typeof Builder) {
+export function readUnicodeFont(
+  original: Ot.Sfnt,
+  source: Font,
+  { FontIo, Ot }: typeof Builder,
+): Ot.Font {
   const data = original.tables.get("cmap");
   if (!data) {
     throw new Error("Missing cmap");

@@ -1,6 +1,7 @@
 import type { Axes, TableSizes } from "../types";
 import { toSfnt } from "../font/container";
 import { openFont, type VariationAxis } from "../font/font";
+import { MalformedFontError } from "../font/reader";
 import { sfntTable, withTable } from "../font/sfnt";
 import { decodeWoff2 } from "../woff2";
 import type { InstanceAxes } from "./hb-subset";
@@ -57,12 +58,25 @@ function upgradeLegacyStat(sfnt: Uint8Array): Uint8Array {
   return withTable(sfnt, "STAT", upgraded);
 }
 
+function prepareStat(sfnt: Uint8Array): Uint8Array {
+  try {
+    return upgradeLegacyStat(sfnt);
+  } catch (error) {
+    // Glyph tables have already been checked. An optional record can still be truncated.
+    // Leave it to HarfBuzz and the legacy kern warning if repacking would fail.
+    if (error instanceof MalformedFontError) {
+      return sfnt;
+    }
+    throw error;
+  }
+}
+
 /** Reads the input once: WOFF and WOFF2 are decompressed, a variable font instanced. */
 export async function loadSource(input: Buffer, axes: Axes | undefined): Promise<SourceFont> {
   const sfnt = await toSfnt(input, decodeWoff2);
   const { axes: inputAxes } = await openFont(sfnt);
   const inputTables = tableSizes(sfnt);
-  const source = inputTables.STAT ? upgradeLegacyStat(sfnt) : sfnt;
+  const source = inputTables.STAT ? prepareStat(sfnt) : sfnt;
   const isInstanced = axes !== undefined && Object.keys(axes).length > 0;
   const instanceAxes = isInstanced ? resolveAxes(inputAxes, axes) : {};
   return {
