@@ -1,7 +1,7 @@
 import { FontIo, type Ot } from "ot-builder";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withTable } from "../src/font/sfnt";
-import { importFontext, multiLookupFont, scriptsFont } from "./setup";
+import { extract, importFontext, multiLookupFont, scriptsFont } from "./setup";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -17,6 +17,23 @@ function changeOutput(change: (font: Ot.Font) => void): void {
 }
 
 describe("mergeFonts integrity checks", () => {
+  it.each(["name", "OS/2"])("rejects a primary without the required %s table", async (tag) => {
+    const { mergeFonts } = await importFontext();
+    const incomplete = FontIo.readSfntOtf(scriptsFont);
+    incomplete.tables.delete(tag);
+    const input = FontIo.writeSfntOtf(incomplete);
+    await expect(mergeFonts(input, multiLookupFont)).rejects.toThrow(`without its ${tag} table`);
+    await expect(
+      extract(input, {
+        engine: "subset",
+        fontName: "Incomplete",
+        characters: "Ab",
+        donor: { input: multiLookupFont },
+      }),
+    ).rejects.toThrow(`without its ${tag} table`);
+    await expect(mergeFonts(multiLookupFont, input)).resolves.toBeInstanceOf(Buffer);
+  });
+
   it("distinguishes a missing table from a failure inside the font reader", async () => {
     const { mergeFonts } = await importFontext();
     const incomplete = FontIo.readSfntOtf(scriptsFont);

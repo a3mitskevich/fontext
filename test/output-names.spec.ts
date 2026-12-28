@@ -65,19 +65,23 @@ describe("glyphNames option", () => {
   });
 
   it("creates a post table for donor names when the primary has none", async () => {
+    const { mergeFonts } = await importFontext();
     const { flavor, tables } = readSfnt(scriptsFont);
     const primary = packSfnt(
       flavor,
       tables.filter(({ tag }) => tag !== tagNumber("post")),
     );
-    const named = await ttfOf(Buffer.from(primary), {
+    const input = Buffer.from(primary);
+    const options = {
       engine: "subset",
       characters: "AB",
       donor: { input: textFont },
-      glyphNames: true,
-    });
+    } as const;
+    const named = await ttfOf(input, { ...options, glyphNames: true });
     expect(postVersion(named)).toBe(POST_WITH_NAMES);
     expect(charNamesOf(fontOf(named), "AB")).toEqual(["A", "B"]);
+    expect(postVersion(await ttfOf(input, options))).toBe(POST_WITHOUT_NAMES);
+    expect(postVersion(await mergeFonts(input, scriptsFont))).toBe(POST_WITHOUT_NAMES);
   });
 
   it("keeps unique glyph names across both stores and preserves the primary names", async () => {

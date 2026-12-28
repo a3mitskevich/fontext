@@ -602,7 +602,8 @@ const { woff2, warnings } = await extract(latinTtf, {
   Size and axis reports refer to the primary input. A user `transform` runs on the combined
   subset, once per output including chunks.
 - Both operations require individual, uncompressed TTFs with `glyf` outlines for merging.
-  The first may be static or variable. The second must be static at merge time. For a variable
+  The first must include `name` and `OS/2` and may be static or variable.
+  The second must be static at merge time. For a variable
   second font, pin every axis explicitly with [convert](#variable-fonts) before `mergeFonts`,
   or supply `donor.axes`. Omit `donor.axes` for a static font. The combined glyph limit is 65,535.
   The merge rejects outlines, metrics or layout coordinates that exceed TrueType limits after
@@ -619,7 +620,8 @@ const { woff2, warnings } = await extract(latinTtf, {
   generated names and duplicate names get numeric suffixes in glyph order.
   Format 2 allows up to 65,278 custom names in addition to the 258 standard names.
   Set `glyphNames: true` to keep these names in a subset. Without it, the donor path skips
-  naming the combined glyphs.
+  naming the combined glyphs. If the primary lacks `post` and no names are kept,
+  the merge creates a format 3 table so browsers can load the font.
 - Use GPOS for kerning in the second font. If only the second font provides GPOS kerning,
   the merge also copies the first font's horizontal format 0 pairs into GPOS so they stay
   active. Other legacy kerning may be ignored by renderers. The subset engine reports
