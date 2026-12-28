@@ -8,7 +8,12 @@ import { checkGlyphTables, requiredSfntTable, sfntTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
 import { prepareLayout } from "./merge-layout";
-import { checkScaledGlyphs, extendDeviceWidths, normalizeOrigins } from "./merge-metrics";
+import {
+  checkScaledGlyphs,
+  extendDeviceWidths,
+  normalizeOrigins,
+  scaleDonor,
+} from "./merge-metrics";
 import { preserveVariations } from "./merge-variations";
 import type { FontInput } from "./types";
 
@@ -150,7 +155,8 @@ async function combine(
   second: Font,
   glyphNames: boolean,
 ): Promise<MergedFont> {
-  const { CliProc, FontIo, Ot } = await import("ot-builder");
+  const builder = await import("ot-builder");
+  const { CliProc, FontIo, Ot } = builder;
   const original = FontIo.readSfntOtf(primary);
   const other = FontIo.readSfntOtf(secondary);
   // Primary glyph IDs stay valid. Preserve MATH as-is to avoid parsing the empty
@@ -166,7 +172,7 @@ async function combine(
   for (const glyph of addition.glyphs.decideOrder()) {
     glyph.hints = null;
   }
-  CliProc.rebaseFont(addition, basis.head.unitsPerEm);
+  scaleDonor(addition, basis.head.unitsPerEm, builder);
   if (basis.fvar) {
     normalizeOrigins(addition, Ot);
   }
@@ -217,7 +223,7 @@ export async function mergeFonts(first: FontInput, second: FontInput): Promise<B
 export async function mergeWithDiagnostics(
   first: FontInput,
   second: FontInput,
-  glyphNames = true,
+  donor?: { readonly glyphNames: boolean; readonly codePoints: ReadonlySet<number> },
 ): Promise<MergedFont> {
   const primary = Buffer.from(toBuffer(first));
   const secondary = Buffer.from(toBuffer(second));
@@ -233,10 +239,14 @@ export async function mergeWithDiagnostics(
   }
 
   const firstFont = await openFont(primary);
-  const secondFont = await openFont(secondary);
+  const source = await openFont(secondary);
+  // Format 14 needs selectors in the HarfBuzz subset. Only map requested nominal glyphs.
+  const secondFont = donor
+    ? { ...source, codePoints: source.codePoints.filter((cp) => donor.codePoints.has(cp)) }
+    : source;
   let merged: MergedFont;
   try {
-    merged = await combine(primary, secondary, firstFont, secondFont, glyphNames);
+    merged = await combine(primary, secondary, firstFont, secondFont, donor?.glyphNames ?? true);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot merge the two TrueType fonts: ${message}`, { cause: error });

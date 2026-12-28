@@ -1,7 +1,7 @@
 import { FontIo, Ot } from "ot-builder";
 
 /** Add one Latin GPOS pair to the multi-lookup fixture, which has 600-unit advances. */
-export function withGposKern(source: Buffer): Buffer {
+export function withGposKern(source: Buffer, adjustment = -50): Buffer {
   const font = FontIo.readFont(FontIo.readSfntOtf(source), Ot.ListGlyphStoreFactory);
   const left = font.cmap?.unicode.get(0x62);
   const right = font.cmap?.unicode.get(0x63);
@@ -12,7 +12,7 @@ export function withGposKern(source: Buffer): Buffer {
   pair.adjustments.set(
     [left],
     [right],
-    [{ ...Ot.Gpos.ZeroAdjustment, dWidth: -50 }, Ot.Gpos.ZeroAdjustment],
+    [{ ...Ot.Gpos.ZeroAdjustment, dWidth: adjustment }, Ot.Gpos.ZeroAdjustment],
   );
   const kern = { tag: "kern", lookups: [pair] };
   const script = {

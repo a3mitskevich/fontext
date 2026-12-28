@@ -3,6 +3,8 @@ import { FontIo, Ot } from "ot-builder";
 import { describe, expect, it } from "vitest";
 import type { SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
+import { requiredSfntTable, withTable } from "../src/font/sfnt";
+import { withGposKern } from "./merge-fixtures";
 import { sortPairSets } from "../src/font/gpos";
 import { extract, importFontext, multiLookupFont, scriptsFont, variableFont } from "./setup";
 
@@ -163,6 +165,91 @@ describe("merged layout", () => {
     }
   });
 
+  it("retains the selected variant without importing an ignored selector glyph", async () => {
+    const font = decode(multiLookupFont);
+    const { cmap } = font;
+    expect.assert(cmap);
+    const selector = cmap.unicode.get(99);
+    const alternate = cmap.unicode.get(100);
+    expect.assert(selector);
+    expect.assert(alternate);
+    cmap.unicode.set(0xfe_0f, selector);
+    cmap.vs.set(98, 0xfe_0f, alternate);
+    alternate.horizontal = { start: 0, end: 900 };
+    const result = await extract(scriptsFont, {
+      ...options,
+      characters: "Ab\uFE0F",
+      donor: { input: encode(font) },
+      ignoreControls: true,
+    });
+    const data = result.ttf as Buffer;
+    const merged = await openFont(data);
+    expect(merged.codePoints).toEqual([65, 98]);
+    expect(advance(data, "b\uFE0F")).toBe(900);
+  });
+
+  it("keeps legacy pairs in existing positioning scripts and named languages", async () => {
+    const { mergeFonts } = await importFontext();
+    const first = decode(scriptsFont);
+    const single = new Ot.Gpos.Single();
+    const a = first.cmap?.unicode.get(65);
+    expect.assert(a);
+    single.adjustments.set(a, { ...Ot.Gpos.ZeroAdjustment, dX: 5 });
+    const feature = { tag: "dist", lookups: [single] };
+    const lang = { requiredFeature: null, features: [feature] };
+    const gpos = new Ot.Gpos.Table();
+    gpos.features.push(feature);
+    gpos.lookups.push(single);
+    gpos.scripts.set("DFLT", { defaultLanguage: lang, languages: new Map() });
+    gpos.scripts.set("latn", { defaultLanguage: null, languages: new Map([["TRK ", lang]]) });
+    first.gpos = gpos;
+    const input = withTable(encode(first), "kern", requiredSfntTable(scriptsFont, "kern"));
+    const merged = await mergeFonts(input, withGposKern(multiLookupFont));
+    expect(advance(merged, "AV")).toBe(1120);
+    const latin = decode(merged).gpos?.scripts.get("latn");
+    expect(latin?.languages.get("TRK ")?.features.map(({ tag }) => tag)).toContain("kern");
+    expect(latin?.defaultLanguage?.features.map(({ tag }) => tag)).toContain("kern");
+  });
+
+  it("retains required feature variations in named languages and rejects conflicting tags", async () => {
+    const { mergeFonts } = await importFontext();
+    const first = decode(variableFont);
+    const { gsub, fvar } = first;
+    expect.assert(gsub);
+    expect.assert(fvar);
+    const required = gsub.features[0];
+    required.tag = "rlig";
+    const language = { requiredFeature: required, features: [] };
+    gsub.scripts.clear();
+    gsub.scripts.set("latn", { defaultLanguage: null, languages: new Map([["TRK ", language]]) });
+    gsub.featureVariations = [
+      {
+        conditions: [{ dim: fvar.axes[0].dim, min: 1, max: 1 }],
+        substitutions: new Map([[required, { tag: "rlig", lookups: [] }]]),
+      },
+    ];
+    const left = encode(first);
+    const second = decode(multiLookupFont);
+    const other = second.gsub;
+    expect.assert(other);
+    const plain = other.scripts.get("DFLT")?.defaultLanguage;
+    expect.assert(plain);
+    other.scripts.clear();
+    other.scripts.set("latn", { defaultLanguage: null, languages: new Map([["TRK ", plain]]) });
+    other.scripts.set("cyrl", { defaultLanguage: plain, languages: new Map() });
+    const result = decode(await mergeFonts(left, encode(second)));
+    const system = result.gsub?.scripts.get("latn")?.languages.get("TRK ");
+    const feature = system?.requiredFeature;
+    expect.assert(feature);
+    expect(feature.tag).toBe("rlig");
+    expect(result.gsub?.featureVariations?.[0].substitutions.get(feature)?.lookups).toEqual([]);
+    plain.requiredFeature = other.features[0];
+    plain.features = plain.features.slice(1);
+    await expect(mergeFonts(left, encode(second))).rejects.toThrow(
+      "Required feature cannot be merged",
+    );
+  });
+
   it("keeps a single-coordinate variation and same-tag donor features at every weight", async () => {
     const { mergeFonts } = await importFontext();
     const font = decode(variableFont);
@@ -178,6 +265,9 @@ describe("merged layout", () => {
         substitutions: new Map([[liga, alternate]]),
       },
     ];
+    const defaults = gsub.scripts.get("DFLT");
+    expect.assert(defaults);
+    gsub.scripts.set("latn", defaults);
     const first = encode(font);
     const second = decode(multiLookupFont);
 

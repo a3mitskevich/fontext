@@ -148,7 +148,10 @@ export async function addDonor(
     ...(await formedLigatures(ligatures, available, primary, first)),
     ...(await formedLigatures(ligatures, extra, second, font)),
   ]);
-  const { content, kernLoss } = await mergeWithDiagnostics(base, supplement, glyphNames);
+  const { content, kernLoss } = await mergeWithDiagnostics(base, supplement, {
+    glyphNames,
+    codePoints: extra,
+  });
   for (const cp of extra) {
     available.add(cp);
   }
