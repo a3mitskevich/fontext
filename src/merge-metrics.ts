@@ -2,22 +2,43 @@ import type * as Builder from "ot-builder";
 import type { Ot } from "ot-builder";
 import { scalePositioning } from "./merge-positioning";
 
+/** USE_MY_METRICS takes the horizontal origin from a component, which can itself be composite. */
+function outlineOrigins(glyphs: Iterable<Ot.Glyph>, { Glyph, Var }: typeof Ot) {
+  const origins = new Map<Ot.Glyph, number>();
+  function resolve(glyph: Ot.Glyph): number {
+    const known = origins.get(glyph);
+    if (known !== undefined) {
+      return known;
+    }
+    let origin = Var.Ops.originOf(glyph.horizontal.start);
+    if (glyph.geometry?.type === Glyph.GeometryType.GeometryList) {
+      for (const item of glyph.geometry.items) {
+        if (item.type === Glyph.GeometryType.TtReference && item.useMyMetrics) {
+          origin = resolve(item.to);
+        }
+      }
+    }
+    const shift = Math.round(origin);
+    origins.set(glyph, shift);
+    return shift;
+  }
+  for (const glyph of glyphs) {
+    resolve(glyph);
+  }
+  return origins;
+}
+
 /**
  * Variable TrueType writes the horizontal origin at zero. Shift each static donor outline
  * by its old origin, compensating for the same shift in any referenced component.
  */
-export function normalizeOrigins(font: Ot.Font, { Glyph, Var }: typeof Ot): void {
-  const glyphs = font.glyphs.decideOrder();
-  const origins = new Map<Ot.Glyph, number>();
-  for (const glyph of glyphs) {
-    const origin = Var.Ops.originOf(glyph.horizontal.start);
-    if (origin) {
-      origins.set(glyph, origin);
-    }
-  }
-  if (origins.size === 0) {
+export function normalizeOrigins(font: Ot.Font, ot: typeof Ot): void {
+  const { Glyph, Var } = ot;
+  const glyphs = [...font.glyphs.decideOrder()];
+  if (!glyphs.some((glyph) => Var.Ops.originOf(glyph.horizontal.start))) {
     return;
   }
+  const origins = outlineOrigins(glyphs, ot);
   const {
     GeometryType,
     PointOps,
@@ -29,9 +50,9 @@ export function normalizeOrigins(font: Ot.Font, { Glyph, Var }: typeof Ot): void
         shift(item, origin);
       }
     } else if (geometry.type === GeometryType.TtReference) {
-      const component = Math.round(origins.get(geometry.to) ?? 0);
-      // Point-matched components already follow the parent's translated points.
-      if (!geometry.pointAttachment && (origin || component)) {
+      const component = origins.get(geometry.to) ?? 0;
+      // The writer uses the transform for bounds even when it stores only the point indices.
+      if (origin || component) {
         geometry.transform = PointOps.combineTransform(
           translate(-origin, 0),
           PointOps.combineTransform(geometry.transform, translate(component, 0)),
@@ -47,13 +68,13 @@ export function normalizeOrigins(font: Ot.Font, { Glyph, Var }: typeof Ot): void
     }
   }
   for (const glyph of glyphs) {
-    const origin = origins.get(glyph) ?? 0;
     if (glyph.geometry) {
-      // Match the static writer's integer origin. Round the advance separately, after subtraction.
-      shift(glyph.geometry, Math.round(origin));
+      shift(glyph.geometry, origins.get(glyph) ?? 0);
     }
-    if (origin) {
-      glyph.horizontal = { start: 0, end: Var.Ops.minus(glyph.horizontal.end, origin) };
+    // Keep the glyph's own hmtx advance even when it inherits the outline origin.
+    const { start, end } = glyph.horizontal;
+    if (Var.Ops.originOf(start)) {
+      glyph.horizontal = { start: 0, end: Var.Ops.minus(end, start) };
     }
   }
 }
@@ -178,44 +199,67 @@ export function checkScaledGlyphs(
   }
 }
 
-/**
- * Scale layout separately from outlines. GPOS positions and GDEF caret coordinates
- * are signed 16-bit values even when a glyph advance can use the full unsigned range.
- */
-export function scaleDonor(
+/** Bounds must use the points and offsets the glyf writer will actually serialize. */
+function scaleGlyphs(
   font: Ot.Font,
-  unitsPerEm: number,
-  { CliProc, Ot }: typeof Builder,
-): void {
+  scale: (v: Ot.Var.Value) => number,
+  { Rectify, Ot }: typeof Builder,
+) {
+  // The rectifier applies the same rounding to metric endpoints as to points.
+  // Keep the original metrics to scale the advances independently of the origins.
+  const metrics = Array.from(font.glyphs.decideOrder(), (glyph) => ({
+    glyph,
+    horizontal: glyph.horizontal,
+    vertical: glyph.vertical,
+  }));
+  Rectify.inPlaceRectifyGlyphStore(
+    Rectify.IdGlyphRefRectifier,
+    { coord: scale, cv: scale },
+    {
+      manner: Rectify.PointAttachmentRectifyManner.TrustAttachment,
+      acceptOffset: (actual, desired) => ({ x: actual.x === desired.x, y: actual.y === desired.y }),
+    },
+    font.glyphs,
+  );
+  for (const { glyph, horizontal, vertical } of metrics) {
+    const x = scale(horizontal.start);
+    const y = scale(vertical.start);
+    glyph.horizontal = {
+      start: x,
+      end: x + scale(Ot.Var.Ops.minus(horizontal.end, horizontal.start)),
+    };
+    glyph.vertical = { start: y, end: y - scale(Ot.Var.Ops.minus(vertical.start, vertical.end)) };
+  }
+}
+
+/**
+ * Scale only the tables contributed by the static donor. GSUB has no coordinates.
+ * The generic font rectifier drops contextual exceptions and empty language systems.
+ */
+export function scaleDonor(font: Ot.Font, unitsPerEm: number, builder: typeof Builder): void {
   if (unitsPerEm === font.head.unitsPerEm) {
     return;
   }
-  const factor = unitsPerEm / font.head.unitsPerEm;
-  // GSUB has no coordinates. The generic rectifier drops contextual exceptions
-  // (zero lookup applications) and explicit language systems with no features.
-  const { gpos, gsub } = font;
-  font.gsub = null;
-  font.gpos = null;
-  CliProc.rebaseFont(font, unitsPerEm);
-  font.gsub = gsub;
-  if (gpos) {
-    scalePositioning(
-      gpos,
-      (value) => {
-        const result = Ot.Var.Ops.scale(factor, value);
-        if (!signed16(Math.round(Ot.Var.Ops.originOf(result)))) {
-          throw new Error("Scaled donor GPOS coordinate exceeds the signed 16-bit range");
-        }
-        return result;
-      },
-      Ot,
-    );
-    font.gpos = gpos;
+  const { Ot } = builder;
+  const original = font.head.unitsPerEm;
+  const scale = (value: Ot.Var.Value) =>
+    Math.round((Ot.Var.Ops.originOf(value) * unitsPerEm) / original);
+  scaleGlyphs(font, scale, builder);
+  font.head.unitsPerEm = unitsPerEm;
+  const position = (value: Ot.Var.Value, tag: string) => {
+    const result = scale(value);
+    if (!signed16(result)) {
+      throw new Error(`Scaled donor ${tag} coordinate exceeds the signed 16-bit range`);
+    }
+    return result;
+  };
+  if (font.gpos) {
+    scalePositioning(font.gpos, (value) => position(value, "GPOS"), Ot);
   }
   for (const carets of font.gdef?.ligCarets?.values() ?? []) {
-    for (const caret of carets) {
-      if (!caret.pointAttachment && !signed16(Math.round(Ot.Var.Ops.originOf(caret.x)))) {
-        throw new Error("Scaled donor GDEF coordinate exceeds the signed 16-bit range");
+    for (const [i, caret] of carets.entries()) {
+      if (!caret.pointAttachment) {
+        carets[i] = { ...caret, x: position(caret.x, "GDEF") };
       }
     }
   }
