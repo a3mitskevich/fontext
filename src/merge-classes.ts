@@ -34,19 +34,94 @@ function lookupFlags(font: Ot.Font, source: Ot.Sfnt) {
   return result;
 }
 
+/** Contextual lookups apply other entries of the same LookupList. Index those entries once. */
+function substitutionTargets(lookups: Ot.Gsub.Lookup[], { LookupType }: typeof Ot.Gsub) {
+  interface Target {
+    glyph: Ot.Glyph;
+    kind: "inherit" | "tail" | "split";
+  }
+  const targets = new Map<Ot.Glyph, Target[]>();
+  function add(from: Ot.Glyph, glyph: Ot.Glyph, kind: Target["kind"] = "inherit") {
+    const list = targets.get(from) ?? [];
+    list.push({ glyph, kind });
+    targets.set(from, list);
+  }
+  for (const lookup of lookups) {
+    if (lookup.type === LookupType.Single) {
+      for (const [from, to] of lookup.mapping) {
+        add(from, to);
+      }
+    } else if (lookup.type === LookupType.Reverse) {
+      for (const rule of lookup.rules) {
+        for (const [from, to] of rule.replacement) {
+          add(from, to);
+        }
+      }
+    } else if (lookup.type === LookupType.Ligature) {
+      for (const { from, to } of lookup.mapping) {
+        for (const [index, component] of from.entries()) {
+          add(component, to, index === 0 ? "inherit" : "tail");
+        }
+      }
+    } else if (lookup.type === LookupType.Multi || lookup.type === LookupType.Alternate) {
+      for (const [from, replacements] of lookup.mapping) {
+        const split = lookup.type === LookupType.Multi && replacements.length > 1;
+        for (const to of replacements) {
+          add(from, to, split ? "split" : "inherit");
+        }
+      }
+    }
+  }
+  return targets;
+}
+
 /**
- * HarfBuzz infers nonspacing marks from Unicode only in the absence of glyph classes.
- * A glyph also mapped to a spacing character must not lose that character's advance.
+ * Without GDEF, HarfBuzz carries the input class through substitutions. Combining
+ * a base or a mark with more marks preserves its class. A further spacing component
+ * makes a ligature. Prefer spacing uses to marks, then ligatures to bases, so each
+ * glyph changes class at most twice even in cycles.
  */
-function glyphClasses(font: Ot.Font, Gdef: typeof Ot.Gdef): Ot.Gdef.ClassDef {
+function classifySubstitutions(
+  font: Ot.Font,
+  classes: Ot.Gdef.ClassDef,
+  { Gdef, Gsub }: typeof Ot,
+) {
+  if (!font.gsub) {
+    return;
+  }
+  const { Mark, Base, Ligature } = Gdef.GlyphClass;
+  const targets = substitutionTargets(font.gsub.lookups, Gsub);
+  const pending = [...classes];
+  for (const [source, input] of pending) {
+    for (const { glyph, kind } of targets.get(source) ?? []) {
+      let output = input;
+      if (kind === "tail" && input !== Mark) {
+        output = Ligature;
+      } else if (kind === "split" && input === Ligature) {
+        output = Base;
+      }
+      const current = classes.get(glyph);
+      if (!current || (current !== output && (current === Mark || output === Ligature))) {
+        classes.set(glyph, output);
+        pending.push([glyph, output]);
+      }
+    }
+  }
+}
+
+const nonspacing = (cp: number) => /^\p{Mn}$/u.test(String.fromCodePoint(cp));
+
+/** HarfBuzz infers nonspacing marks from Unicode only in the absence of glyph classes. */
+function glyphClasses(font: Ot.Font, ot: typeof Ot): Ot.Gdef.ClassDef {
   if (font.gdef?.glyphClassDef?.size) {
     return font.gdef.glyphClassDef;
   }
+  const { Gdef } = ot;
   const { Base, Mark } = Gdef.GlyphClass;
   const classes: Ot.Gdef.ClassDef = new Map();
   function classify(cp: number, glyph: Ot.Glyph) {
     if (classes.get(glyph) !== Base) {
-      classes.set(glyph, /^\p{Mn}$/u.test(String.fromCodePoint(cp)) ? Mark : Base);
+      classes.set(glyph, nonspacing(cp) ? Mark : Base);
     }
   }
   for (const [cp, glyph] of font.cmap?.unicode.entries() ?? []) {
@@ -55,9 +130,41 @@ function glyphClasses(font: Ot.Font, Gdef: typeof Ot.Gdef): Ot.Gdef.ClassDef {
   for (const [cp, , glyph] of font.cmap?.vs.entries() ?? []) {
     classify(cp, glyph);
   }
+  classifySubstitutions(font, classes, ot);
   font.gdef ??= new Gdef.Table();
   font.gdef.glyphClassDef = classes;
   return classes;
+}
+
+function hasMarks(font: Ot.Font): boolean {
+  for (const [cp] of font.cmap?.unicode.entries() ?? []) {
+    if (nonspacing(cp)) {
+      return true;
+    }
+  }
+  for (const [cp] of font.cmap?.vs.entries() ?? []) {
+    if (nonspacing(cp)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A new pair lookup needs IgnoreMarks even when neither input had any lookup flags. */
+export function marksForKerning(first: Ot.Font, second: Ot.Font, ot: typeof Ot): Set<Ot.Glyph> {
+  const marks = new Set<Ot.Glyph>();
+  // Avoid adding a GDEF to fonts without marks or classes of their own.
+  if (![first, second].some((font) => font.gdef?.glyphClassDef?.size || hasMarks(font))) {
+    return marks;
+  }
+  for (const font of [first, second]) {
+    for (const [glyph, cls] of glyphClasses(font, ot)) {
+      if (cls === ot.Gdef.GlyphClass.Mark) {
+        marks.add(glyph);
+      }
+    }
+  }
+  return marks;
 }
 
 /** Group once, so a mark-only lookup need not visit every base in a large font. */
@@ -149,7 +256,7 @@ export function prepareGlyphClasses(
   second: Ot.Font,
   original: Ot.Sfnt,
   other: Ot.Sfnt,
-  Gdef: typeof Ot.Gdef,
+  ot: typeof Ot,
 ): void {
   const left = lookupFlags(first, original);
   const right = lookupFlags(second, other);
@@ -161,8 +268,8 @@ export function prepareGlyphClasses(
   ) {
     return;
   }
-  const a = groupByFlag(glyphClasses(first, Gdef), Gdef);
-  const b = groupByFlag(glyphClasses(second, Gdef), Gdef);
+  const a = groupByFlag(glyphClasses(first, ot), ot.Gdef);
+  const b = groupByFlag(glyphClasses(second, ot), ot.Gdef);
   prepareMarkAttachments(first, second);
   expandIgnores(left, a, false);
   expandIgnores(left, b, true);

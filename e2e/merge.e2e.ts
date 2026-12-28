@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { FontIo } from "ot-builder";
 import type * as fontext from "../src";
 import type { SubsetOption } from "../src";
-import { withGposKern } from "../test/merge-fixtures";
+import { withGposKern, withRtlPairs } from "../test/merge-fixtures";
 
 const entry = "../dist/index.js";
 const built = (): Promise<typeof fontext> => import(entry);
@@ -59,6 +59,19 @@ test("Merged fonts keep primary ligatures and kerning alongside donor features",
   for (const font of [await mergeFonts(scripts, pairs), kerning]) {
     expect(await width(page, font, "AV")).toBeCloseTo(firstWidth, 0);
     expect(await width(page, font, "bc")).toBeCloseTo(1150, 0);
+  }
+});
+
+test("Legacy kerning survives combining marks and right-to-left runs", async ({ page }) => {
+  const { mergeFonts } = await built();
+  const first = withRtlPairs(scripts);
+  const input = withGposKern(asset("font-multi-ligature-lookups"));
+  const filled = await subset(first, { characters: "AV\u0301bcאבاد", donor: { input } });
+  const merged = await mergeFonts(first, input);
+  for (const text of ["A\u0301V", "בא", "אב", "دا", "اد"]) {
+    const reference = await width(page, first, text);
+    expect(await width(page, merged, text)).toBeCloseTo(reference, 0);
+    expect(await width(page, filled, text)).toBeCloseTo(reference, 0);
   }
 });
 

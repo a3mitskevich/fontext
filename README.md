@@ -574,8 +574,9 @@ Merging keeps both glyph stores, including unmapped components and layout target
 It rebuilds composite references and the applicable GSUB, GPOS and GDEF rules.
 When one font adds a script or language, the other font's default rules still apply
 to its own glyphs.
-If only one input defines glyph classes, the merge infers nonspacing marks from Unicode
-for the other input. A glyph shared with a spacing character keeps its spacing behavior.
+When a lookup needs glyph classes and an input lacks them, the merge infers nonspacing
+marks from Unicode and follows GSUB substitutions, including targets without a code point.
+A glyph shared with a spacing character keeps its spacing behavior.
 For a variation sequence declared by both fonts, the first mapping wins even when it
 selects the default glyph.
 The result can be large. Cache it by both inputs **in order** if several selections share the pair.
@@ -631,8 +632,9 @@ const { woff2, warnings } = await extract(latinTtf, {
   the merge creates a format 3 table so browsers can load the font.
 - Use GPOS for kerning in the second font. If only the second font provides GPOS kerning,
   the merge also copies the first font's horizontal format 0 pairs into GPOS so they stay
-  active. Other legacy kerning may be ignored by renderers. The subset engine reports
-  unsupported legacy subtables in a `legacy-kern` warning.
+  active. These pairs skip intervening marks and follow the visual order of the pair
+  in left-to-right and right-to-left scripts. Other legacy kerning may be ignored by renderers.
+  The subset engine reports unsupported legacy subtables in a `legacy-kern` warning.
 - Selection is by code point. A shared character keeps the same source in every language.
   Substitutions and mark positioning spanning glyphs from different fonts may not work.
   Renderers can switch off automatic mark placement for the entire font when GPOS is
