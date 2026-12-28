@@ -1,13 +1,58 @@
 import { FontIo, Ot } from "ot-builder";
 import { describe, expect, it } from "vitest";
+import type { SubsetOption } from "../src";
+import { openFont } from "../src/font/font";
 import { scalePositioning } from "../src/merge-positioning";
-import { importFontext, multiLookupFont, scriptsFont } from "./setup";
+import { withGposKern } from "./merge-fixtures";
+import { advance } from "./merge-shaping";
+import { extract, importFontext, multiLookupFont, scriptsFont } from "./setup";
 
 const decode = (input: Buffer) =>
   FontIo.readFont(FontIo.readSfntOtf(input), Ot.ListGlyphStoreFactory);
 const encode = (font: Ot.Font) => FontIo.writeSfntOtf(FontIo.writeFont(font));
 
 describe("donor positioning", () => {
+  const options: SubsetOption = { engine: "subset", formats: ["ttf"], fontName: "Kerning" };
+
+  it("keeps both fonts' kerning without adding GDEF to a mark-free subset", async () => {
+    const { mergeFonts } = await importFontext();
+    const { ttf } = await extract(scriptsFont, { ...options, characters: "AV" });
+    expect.assert(ttf);
+    const input = withGposKern(multiLookupFont);
+    const filled = await extract(ttf, {
+      ...options,
+      characters: "AVbc",
+      preset: "outline-render",
+      donor: { input },
+    });
+    expect.assert(filled.ttf);
+    for (const data of [await mergeFonts(ttf, input), filled.ttf]) {
+      expect(FontIo.readSfntOtf(data).tables.has("GDEF")).toBe(false);
+      expect(advance(data, "AV")).toBe(1120);
+      expect(advance(data, "bc")).toBe(1150);
+    }
+  });
+
+  it("kerns across a mark reachable only through a donor variation sequence", async () => {
+    const { mergeFonts } = await importFontext();
+    const { ttf } = await extract(scriptsFont, { ...options, characters: "AV" });
+    expect.assert(ttf);
+    const donor = decode(withGposKern(multiLookupFont));
+    expect.assert(donor.cmap);
+    const mark = donor.cmap.unicode.get(100);
+    expect.assert(mark);
+    donor.cmap.unicode.delete(100);
+    donor.cmap.vs.set(0x03_01, 0xfe_00, mark);
+    donor.gsub = null;
+    const merged = await mergeFonts(ttf, encode(donor));
+    const font = await openFont(merged);
+    const variant = font.variationGlyph(0x03_01, 0xfe_00);
+    expect.assert(variant);
+    const text = "A\u0301\ufe00V";
+    expect(font.shape(text)[1].id).toBe(variant);
+    expect(advance(merged, text)).toBe(1120);
+  });
+
   it("scales every mark class even when there are fewer ligature components", async () => {
     const { mergeFonts } = await importFontext();
     const first = decode(multiLookupFont);

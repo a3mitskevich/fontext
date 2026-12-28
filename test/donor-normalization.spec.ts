@@ -51,6 +51,7 @@ describe("ligatures formed through Unicode normalization", () => {
   it.each([
     ["A\u030a\u0301", "ÅǺ", "latin"],
     ["α\u0313\u0300\u0345", "ἀἂᾂ", "greek"],
+    ["ἀ\u0300\u0345", "ἂᾂ", "greek"],
   ])(
     "keeps all composition steps for %s in both inputs and script chunks",
     async (text, steps, script) => {
