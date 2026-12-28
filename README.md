@@ -574,6 +574,10 @@ Merging keeps both glyph stores, including unmapped components and layout target
 It rebuilds composite references and the applicable GSUB, GPOS and GDEF rules.
 When one font adds a script or language, the other font's default rules still apply
 to its own glyphs.
+If only one input defines glyph classes, the merge infers nonspacing marks from Unicode
+for the other input. A glyph shared with a spacing character keeps its spacing behavior.
+For a variation sequence declared by both fonts, the first mapping wins even when it
+selects the default glyph.
 The result can be large. Cache it by both inputs **in order** if several selections share the pair.
 
 For a single selection, pass `donor: { input, axes? }` to the subset engine. This includes only
