@@ -1,0 +1,136 @@
+import * as hb from "harfbuzzjs";
+import { FontIo } from "ot-builder";
+import { describe, expect, it } from "vitest";
+import type { SubsetOption } from "../src";
+import { requiredSfntTable, withTable } from "../src/font/sfnt";
+import { withPairValues } from "./merge-fixtures";
+import { advance } from "./merge-shaping";
+import { extract, importFontext, multiLookupFont, scriptsFont, variableFont } from "./setup";
+
+const options: SubsetOption = { engine: "subset", formats: ["ttf"], fontName: "Shaping" };
+
+async function fill(first: Buffer, second: Buffer, hinting = true) {
+  const { ttf } = await extract(first, {
+    ...options,
+    characters: "AVb",
+    hinting,
+    donor: { input: second },
+  });
+  expect.assert(ttf);
+  return ttf;
+}
+
+describe("merged shaping and style metadata", () => {
+  it.each([
+    ["pairs", 0, 1720, 1720],
+    ["classes", 0, 1720, 1800],
+    ["mixed", 0, 1715, 1800],
+    ["mixed", 20, 1735, 1800],
+  ] as const)(
+    "keeps the second glyph's role in overlapping GPOS %s with advance %i",
+    async (kind, second, ava, aav) => {
+      const { mergeFonts } = await importFontext();
+      const input = withPairValues(scriptsFont, kind, second);
+      for (const data of [
+        input,
+        await mergeFonts(input, multiLookupFont),
+        await mergeFonts(multiLookupFont, input),
+        await fill(input, multiLookupFont),
+        await fill(multiLookupFont, input),
+        await fill(multiLookupFont, input, false),
+      ]) {
+        expect(advance(data, "AVA")).toBe(ava);
+        expect(advance(data, "AAV")).toBe(aav);
+        expect(advance(data, "VAV")).toBe(1765 + second);
+      }
+    },
+  );
+
+  it("keeps avar 2.0 axis remapping for the variable primary", async () => {
+    const { mergeFonts } = await importFontext();
+    // At wght 650 the normalized coordinate 0.5 maps to 0.75. The width axis is linear.
+    // The optional axis index map and variation store offsets are both null.
+    // prettier-ignore
+    const words = [
+      2, 0, 0, 2,
+      4, 0xc0_00, 0xc0_00, 0, 0, 0x20_00, 0x30_00, 0x40_00, 0x40_00,
+      3, 0xc0_00, 0xc0_00, 0, 0, 0x40_00, 0x40_00,
+      0, 0, 0, 0,
+    ];
+    const avar = Buffer.alloc(2 * words.length);
+    words.forEach((value, i) => avar.writeUInt16BE(value, i * 2));
+    const input = Buffer.from(withTable(variableFont, "avar", avar));
+    expect(advance(input, "A", 650)).toBe(675);
+    const filled = await extract(input, {
+      ...options,
+      characters: "Ab",
+      donor: { input: multiLookupFont },
+    });
+    for (const data of [await mergeFonts(input, multiLookupFont), filled.ttf]) {
+      expect.assert(data);
+      expect(requiredSfntTable(data, "avar")).toEqual(avar);
+      expect(advance(data, "A", 650)).toBe(675);
+      expect(advance(data, "b", 650)).toBe(600);
+    }
+  });
+
+  it("keeps a null axis value offset when subsetting a STAT 1.0 font with axes only", async () => {
+    const { mergeFonts } = await importFontext();
+    const original = requiredSfntTable(variableFont, "STAT");
+    const stat = Buffer.concat([original.subarray(0, 18), original.subarray(20, 36)]);
+    stat.writeUInt16BE(0, 2);
+    stat.writeUInt32BE(18, 8);
+    stat.fill(0, 12, 18);
+    const input = withTable(variableFont, "STAT", stat);
+    const combined = await mergeFonts(input, multiLookupFont);
+    const { ttf } = await extract(combined, { ...options, characters: "Ab" });
+    expect.assert(ttf);
+    const output = Buffer.from(requiredSfntTable(ttf, "STAT"));
+    expect(output.readUInt32BE(14)).toBe(0);
+    expect(output.subarray(20)).toEqual(stat.subarray(18));
+  });
+
+  it("preserves STAT 1.0 from the primary and ignores the donor's style records", async () => {
+    const { mergeFonts } = await importFontext();
+    // Version 1.0 has no elidedFallbackNameID, so both arrays start two bytes earlier.
+    const original = requiredSfntTable(variableFont, "STAT");
+    const stat = Buffer.concat([original.subarray(0, 18), original.subarray(20)]);
+    stat.writeUInt16BE(0, 2);
+    stat.writeUInt32BE(stat.readUInt32BE(8) - 2, 8);
+    stat.writeUInt32BE(stat.readUInt32BE(14) - 2, 14);
+    const input = Buffer.from(withTable(variableFont, "STAT", stat));
+    const merged = await mergeFonts(input, multiLookupFont);
+    expect(requiredSfntTable(merged, "STAT")).toEqual(stat);
+    const reused = await extract(merged, { ...options, characters: "Ab" });
+    const filled = await extract(input, {
+      ...options,
+      characters: "Ab",
+      donor: { input: multiLookupFont },
+    });
+    for (const { ttf, report } of [reused, filled]) {
+      expect.assert(ttf);
+      expect(report?.tables?.input.STAT).toBe(stat.length);
+      expect(requiredSfntTable(ttf, "STAT")).toEqual(original);
+      expect(new hb.Face(new hb.Blob(ttf), 0).getName(259, "en")).toBe("Bold");
+    }
+    const primary = await extract(input, {
+      ...options,
+      characters: "Ab",
+      axes: { wght: 900, "*": "default" as const },
+      donor: { input: multiLookupFont },
+    });
+    expect.assert(primary.ttf);
+    expect(advance(primary.ttf, "A")).toBe(700);
+    const pinned = await extract(multiLookupFont, {
+      ...options,
+      characters: "Ab",
+      donor: { input, axes: { wght: 900, "*": "default" as const } },
+    });
+    expect.assert(pinned.ttf);
+    expect(advance(pinned.ttf, "A")).toBe(700);
+    const donor = withTable(input, "fvar", null);
+    const staticFont = withTable(donor, "gvar", null);
+    const combined = await mergeFonts(multiLookupFont, staticFont);
+    expect(FontIo.readSfntOtf(combined).tables.has("STAT")).toBe(false);
+  });
+});

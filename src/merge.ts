@@ -10,7 +10,7 @@ import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
 import { restoreCaretValues } from "./merge-carets";
 import { prepareGlyphClasses } from "./merge-classes";
-import { fixSupplementaryCoverage, readUnicodeFont } from "./merge-cmap";
+import { fixLargeCmap, fixSupplementaryCoverage, readUnicodeFont } from "./merge-cmap";
 import { prepareLayout } from "./merge-layout";
 import {
   checkScaledGlyphs,
@@ -18,7 +18,7 @@ import {
   normalizeOrigins,
   scaleDonor,
 } from "./merge-metrics";
-import { preserveVerticalDeltas } from "./merge-positioning";
+import { preservePairConsumption, preserveVerticalDeltas } from "./merge-positioning";
 import { preserveFeatures } from "./merge-variations";
 import type { FontInput } from "./types";
 
@@ -28,6 +28,9 @@ const HEAD_FLAGS = 16;
 const UNSUPPORTED = ["CFF ", "CFF2", "COLR", "SVG ", "sbix", "CBDT", "EBDT", "morx", "mort"];
 const REQUIRED = ["head", "maxp", "cmap", "hhea", "hmtx", "glyf", "loca"];
 const REQUIRED_PRIMARY = [...REQUIRED, "name", "OS/2"];
+// Primary glyph IDs and axis order stay valid. Avoid decoding MATH with empty offsets
+// (DejaVu), avar 2.0 and STAT 1.0, which ot-builder cannot read.
+const PASSTHROUGH = ["MATH", "avar", "STAT"];
 type FontRole = "first" | "second" | "primary" | "donor" | "merged";
 
 /** Reject unsupported outlines and glyph-indexed artwork before a subset can discard them. */
@@ -147,7 +150,11 @@ function readMergeFont(sfnt: Ot.Sfnt, source: Font, builder: typeof Builder) {
     const flags = head.readUInt16BE(HEAD_FLAGS) & ~builder.Ot.Head.Flags.LeftSidebearingAtX0;
     head.writeUInt16BE(flags, HEAD_FLAGS);
   }
-  return readUnicodeFont(sfnt, source, builder);
+  const tables = new Map(sfnt.tables);
+  for (const tag of PASSTHROUGH) {
+    tables.delete(tag);
+  }
+  return readUnicodeFont({ ...sfnt, tables }, source, builder);
 }
 
 async function combine(
@@ -161,16 +168,13 @@ async function combine(
   const { CliProc, FontIo, Ot } = builder;
   const original = FontIo.readSfntOtf(primary);
   const other = FontIo.readSfntOtf(secondary);
-  // Primary glyph IDs stay valid. Preserve MATH as-is to avoid parsing the empty
-  // MathGlyphInfo offsets that ot-builder rejects in DejaVu.
-  const math = original.tables.get("MATH");
-  original.tables.delete("MATH");
-  other.tables.delete("MATH");
   const basis = readMergeFont(original, first, builder);
   const addition = readMergeFont(other, second, builder);
   await restoreCaretValues(basis, original, Ot.Var);
   await restoreCaretValues(addition, other, Ot.Var);
   prepareGlyphClasses(basis, addition, original, other, Ot);
+  preservePairConsumption(basis, original, Ot);
+  preservePairConsumption(addition, other, Ot);
   // Instructions from a different font can reference incompatible fpgm, prep and cvt programs.
   for (const glyph of addition.glyphs.decideOrder()) {
     glyph.hints = null;
@@ -207,12 +211,10 @@ async function combine(
   basis.post ??= new Ot.Post.Table(3, 0);
   preserveVerticalDeltas(basis.gpos, Ot);
   const result = FontIo.writeFont(basis);
+  fixLargeCmap(result, basis);
   fixSupplementaryCoverage(result.tables.get("OS/2"), first, second);
   checkPostNames(result.tables.get("post"));
   sortPairSets(result.tables.get("GPOS"));
-  if (math) {
-    result.tables.set("MATH", math);
-  }
   // The writer omits glyf for empty glyphs. Follow hb-subset and pad the empty
   // TrueType table with one byte outside the zero-length glyph ranges.
   if (!result.tables.has("glyf") && result.tables.get("loca")?.every((byte) => byte === 0)) {
@@ -220,7 +222,7 @@ async function combine(
   }
   // Primary glyph indices remain valid for legacy kern. Keep name records byte-for-byte.
   // The reader decodes Windows encoding 10 as UTF-32 instead of UTF-16BE.
-  for (const tag of ["kern", "name", "gasp", "meta", "PCLT", "VDMX"]) {
+  for (const tag of [...PASSTHROUGH, "kern", "name", "gasp", "meta", "PCLT", "VDMX"]) {
     const data = original.tables.get(tag);
     if (data) {
       result.tables.set(tag, data);

@@ -1,10 +1,10 @@
-import * as hb from "harfbuzzjs";
 import { FontIo, Ot } from "ot-builder";
 import { describe, expect, it } from "vitest";
 import type { SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
 import { requiredSfntTable, withTable } from "../src/font/sfnt";
 import { withGposKern } from "./merge-fixtures";
+import { advance } from "./merge-shaping";
 import { sortPairSets } from "../src/font/gpos";
 import { extract, importFontext, multiLookupFont, scriptsFont, variableFont } from "./setup";
 
@@ -12,16 +12,6 @@ const options: SubsetOption = { engine: "subset", formats: ["ttf"], fontName: "L
 const decode = (input: Buffer) =>
   FontIo.readFont(FontIo.readSfntOtf(input), Ot.ListGlyphStoreFactory);
 const encode = (font: Ot.Font) => FontIo.writeSfntOtf(FontIo.writeFont(font));
-
-function advance(bytes: Buffer, text: string, weight = 400) {
-  const font = new hb.Font(new hb.Face(new hb.Blob(bytes), 0));
-  font.setVariations([new hb.Variation("wght", weight)]);
-  const buffer = new hb.Buffer();
-  buffer.addText(text);
-  buffer.guessSegmentProperties();
-  hb.shape(font, buffer);
-  return buffer.getGlyphInfosAndPositions().reduce((sum, item) => sum + (item.xAdvance ?? 0), 0);
-}
 
 // Intersecting rows make the writer group the second glyphs by class instead of glyph ID.
 function pairFont() {

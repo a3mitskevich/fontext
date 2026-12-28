@@ -416,7 +416,9 @@ and the layout tables that shape text, `GSUB`, `GPOS` and `GDEF`.
 - **Names**: ids 1, 2, 4 and 6 are family, subfamily, full name (three.js `TTFLoader` reads it) and PostScript name;
   the rest saves a few hundred bytes. Only English (United States) records stay unless `nameLanguages` lists other
   language ids or is `'all'`: Arial's `name` table grows 762 → 1 904 bytes with every language. HarfBuzz keeps the
-  names `fvar` and `STAT` refer to; a static instance drops `STAT` and its names.
+  names `fvar` and `STAT` refer to. Before subsetting or pinning axes, `extract` upgrades a legacy
+  `STAT` 1.0 header to 1.1 using the subfamily name (ID 2) as the fallback. A static instance
+  drops `STAT` and its names.
 - **Glyph names**: `post` is format 3, without glyph names, in every engine; `glyphNames: true` keeps them (format 2),
   e.g. for PDF text extraction.
 - **CFF desubroutinization** inlines the subroutines: smaller once compressed, larger raw. Measured on four CFF fonts,
@@ -554,7 +556,8 @@ const missing = await findMissingCodePoints(font, translations.join("\n"), {
 Each `FontInput` can be a `Buffer`, `Uint8Array` or `ArrayBuffer`. The inputs stay unchanged.
 The output maps the union of their Unicode code points. **The first font wins every overlap**,
 including spaces, digits and punctuation. It also supplies the family, line metrics and variation axes.
-The second font scales to its units per em.
+The second font scales to its units per em. If the combined Unicode map exceeds the
+65,535-byte limit of `cmap` format 4, the merge uses format 12 for all code points.
 
 ```typescript
 import { extract, mergeFonts } from "fontext";

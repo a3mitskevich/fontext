@@ -1,6 +1,54 @@
 import type { Data, Ot } from "ot-builder";
+import { pairMatches } from "./font/gpos";
 
 type Scale = (value: Ot.Var.Value) => Ot.Var.Value;
+
+/**
+ * PairPos advances past both glyphs when ValueFormat2 is present, even if every
+ * second adjustment is zero. ot-builder infers formats from values and can also
+ * turn individual pairs into classes. Let a context rule consume the original
+ * input and use the rewritten pair lookup only to apply the adjustments.
+ */
+export function preservePairConsumption(font: Ot.Font, source: Ot.Sfnt, { Gpos }: typeof Ot) {
+  const table = font.gpos;
+  const data = source.tables.get("GPOS");
+  if (!table || !data) {
+    return;
+  }
+  const features = [...table.features];
+  for (const record of table.featureVariations ?? []) {
+    features.push(...record.substitutions.values());
+  }
+  const direct = new Set(features.flatMap((feature) => feature.lookups));
+  const replacements = new Map<Ot.Gpos.Lookup, Ot.Gpos.Chaining>();
+  const order = font.glyphs.decideOrder();
+  const glyphs = (ids: number[]) => new Set(ids.map((id) => order.at(id)));
+  let all: Set<Ot.Glyph> | undefined;
+  const secondGlyphs = (ids?: number[]) => (ids ? glyphs(ids) : (all ??= new Set(order)));
+  for (const [index, lookup] of table.lookups.entries()) {
+    const matches =
+      lookup.type === Gpos.LookupType.Pair && direct.has(lookup) ? pairMatches(data, index) : [];
+    if (matches.length > 0) {
+      const context = new Gpos.Chaining();
+      context.ignoreGlyphs = lookup.ignoreGlyphs;
+      context.rules = matches.map(({ first, second, consumeBoth }) => ({
+        match: [glyphs(first), secondGlyphs(second)],
+        inputBegins: 0,
+        inputEnds: consumeBoth ? 2 : 1,
+        applications: [{ at: 0, apply: lookup }],
+      }));
+      replacements.set(lookup, context);
+    }
+  }
+  if (replacements.size > 0) {
+    const replace = (lookup: Ot.Gpos.Lookup) => replacements.get(lookup) ?? lookup;
+    // Keep the original feature order and leave existing contextual references intact.
+    table.lookups = [...table.lookups.map(replace), ...replacements.keys()];
+    for (const feature of features) {
+      feature.lookups = feature.lookups.map(replace);
+    }
+  }
+}
 
 function mapAdjustments(
   lookup: Ot.Gpos.Single | Ot.Gpos.Pair,

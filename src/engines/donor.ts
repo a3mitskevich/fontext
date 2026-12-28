@@ -137,7 +137,9 @@ export async function addDonor(
     layoutFeatures:
       typeof layoutFeatures === "string" ? "*" : [...layoutFeatures, ...font.gsubFeatures()],
     dropTables: dropTables.includes("GPOS") ? ["MATH", "GPOS"] : ["MATH"],
-    flags: SubsetFlag.NO_HINTING | (glyphNames ? SubsetFlag.GLYPH_NAMES : 0),
+    // NO_HINTING can discard zero second ValueRecords that control overlapping GPOS pairs.
+    // The merger removes donor instructions itself.
+    flags: glyphNames ? SubsetFlag.GLYPH_NAMES : 0,
   });
   const { base, warnings } = await preparePrimary(
     primary.content,

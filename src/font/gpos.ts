@@ -1,4 +1,5 @@
-import { createReader } from "./reader";
+import { coverageGlyphs } from "./gsub";
+import { type BinaryReader, createReader } from "./reader";
 import { sfntTable, withTable } from "./sfnt";
 
 /** When a chunk keeps no donor positioning, let the shaper position marks as before. */
@@ -19,6 +20,62 @@ function valueSize(format: number): number {
     size += 2;
   }
   return size;
+}
+
+function pairSubtables(reader: BinaryReader, index: number): number[] {
+  const list = reader.uint16(8);
+  const lookup = list + reader.uint16(list + 2 + index * 2);
+  const type = reader.uint16(lookup);
+  if (type !== 2 && type !== 9) {
+    return [];
+  }
+  const subtables = [];
+  for (let i = 0; i < reader.uint16(lookup + 4); i++) {
+    const sub = lookup + reader.uint16(lookup + 6 + i * 2);
+    if (type === 2) {
+      subtables.push(sub);
+    } else if (type === 9 && reader.uint16(sub + 2) === 2) {
+      subtables.push(sub + reader.uint32(sub + 4));
+    }
+  }
+  return subtables;
+}
+
+interface PairMatch {
+  first: number[];
+  /** Class-based subtables cover every second glyph, including class zero. */
+  second?: number[];
+  consumeBoth: boolean;
+}
+
+/** Preserve the original matching order when at least one subtable consumes both glyphs. */
+export function pairMatches(data: Buffer, index: number): PairMatch[] {
+  const reader = createReader(data, "GPOS");
+  const subtables = pairSubtables(reader, index);
+  if (!subtables.some((sub) => reader.uint16(sub + 6))) {
+    return [];
+  }
+  const matches: PairMatch[] = [];
+  for (const sub of subtables) {
+    const first = coverageGlyphs(reader, sub + reader.uint16(sub + 2), "GPOS");
+    const format2 = reader.uint16(sub + 6);
+    const consumeBoth = format2 !== 0;
+    if (reader.uint16(sub) === 2) {
+      matches.push({ first, consumeBoth });
+    } else {
+      const stride = 2 + valueSize(reader.uint16(sub + 4)) + valueSize(format2);
+      for (const [i, glyph] of first.entries()) {
+        const set = sub + reader.uint16(sub + 10 + i * 2);
+        const second = Array.from({ length: reader.uint16(set) }, (_, j) =>
+          reader.uint16(set + 2 + stride * j),
+        );
+        if (second.length > 0) {
+          matches.push({ first: [glyph], second, consumeBoth });
+        }
+      }
+    }
+  }
+  return matches;
 }
 
 function sortPairSet(data: Buffer, offset: number, stride: number): void {
@@ -59,20 +116,11 @@ export function sortPairSets(data: Buffer | undefined): void {
   if (!data) {
     return;
   }
-  const get = (offset: number) => data.readUInt16BE(offset);
-  const list = get(8);
-  for (let i = 0; i < get(list); i++) {
-    const lookup = list + get(list + 2 + i * 2);
-    const type = get(lookup);
-    if (type === 2 || type === 9) {
-      for (let j = 0; j < get(lookup + 4); j++) {
-        const sub = lookup + get(lookup + 6 + j * 2);
-        if (type === 2) {
-          sortPairPositioning(data, sub);
-        } else if (get(sub + 2) === 2) {
-          sortPairPositioning(data, sub + data.readUInt32BE(sub + 4));
-        }
-      }
+  const reader = createReader(data, "GPOS");
+  const list = reader.uint16(8);
+  for (let i = 0; i < reader.uint16(list); i++) {
+    for (const sub of pairSubtables(reader, i)) {
+      sortPairPositioning(data, sub);
     }
   }
 }
