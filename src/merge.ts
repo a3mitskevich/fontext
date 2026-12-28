@@ -172,11 +172,22 @@ async function combine(
   for (const glyph of addition.glyphs.decideOrder()) {
     glyph.hints = null;
   }
+  // The primary controls whether the output has vmtx. Use the same fallback as openFont.
+  if (basis.vhea && (!addition.vhea || !other.tables.has("vmtx"))) {
+    const start =
+      addition.os2 && addition.os2.version > 0
+        ? Ot.Var.Ops.originOf(addition.os2.sTypoAscender)
+        : Ot.Var.Ops.originOf(addition.hhea?.ascender ?? 0);
+    const height = second.advanceHeight(0);
+    for (const glyph of addition.glyphs.decideOrder()) {
+      glyph.vertical = { start, end: start - height };
+    }
+  }
   scaleDonor(addition, basis.head.unitsPerEm, builder);
   if (basis.fvar) {
     normalizeOrigins(addition, Ot);
   }
-  checkScaledGlyphs(addition, Ot);
+  checkScaledGlyphs(addition, Boolean(basis.vhea), Ot);
   const kernLoss = prepareLayout(basis, addition, original.tables.get("kern"), Ot.Gpos);
   const restoreGsub = preserveVariations(basis.gsub, addition.gsub);
   const restoreGpos = preserveVariations(basis.gpos, addition.gpos);

@@ -601,8 +601,9 @@ const { woff2, warnings } = await extract(latinTtf, {
   The first may be static or variable. The second must be static at merge time. For a variable
   second font, pin every axis explicitly with [convert](#variable-fonts) before `mergeFonts`,
   or supply `donor.axes`. Omit `donor.axes` for a static font. The combined glyph limit is 65,535.
-  The merge rejects donor outlines, horizontal metrics or layout coordinates that exceed TrueType limits
-  after scaling to the first font's units per em.
+  The merge rejects outlines, metrics or layout coordinates that exceed TrueType limits after
+  scaling to the first font's units per em. If the first font has vertical metrics, the merge
+  uses the donor's vertical advances or, when absent, its typographic line height.
 - CFF, collections, color glyphs, embedded bitmap strikes and AAT substitution tables are unsupported.
   The first font supplies the TrueType hint program, `MATH` and legacy `kern` tables.
   Instructions from the second font are discarded because they refer to its own hint program.

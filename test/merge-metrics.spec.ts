@@ -216,3 +216,59 @@ describe("TrueType limits", () => {
     expect(() => checkPostNames(post)).toThrow("maximum 65278");
   });
 });
+
+function verticalFont(input: Buffer, height: number, upem = 1000, origin = 850): Buffer {
+  const font = FontIo.readFont(FontIo.readSfntOtf(input), Ot.ListGlyphStoreFactory);
+  expect.assert(font.hhea);
+  font.vhea = { ...font.hhea, isVertical: true, caretSlopeRise: 0, caretSlopeRun: 1 };
+  for (const glyph of font.glyphs.decideOrder()) {
+    glyph.vertical = { start: origin, end: origin - height };
+  }
+  CliProc.rebaseFont(font, upem);
+  return FontIo.writeSfntOtf(FontIo.writeFont(font));
+}
+
+describe("merged vertical metrics", () => {
+  it.each([1000, 2000])(
+    "supplies the donor's line height when only the primary has vmtx at %i UPM",
+    async (upem) => {
+      const { mergeFonts } = await importFontext();
+      const first = verticalFont(scriptsFont, 1200, upem);
+      const input = multiLookupFont;
+      const filled = await extract(first, { ...options, characters: "Ab", donor: { input } });
+      const merged = await mergeFonts(first, input);
+      const subset = await extract(merged, { ...options, characters: "Ab" });
+      for (const result of [subset, filled]) {
+        const glyph = result.meta.find(({ name }) => name === "b");
+        expect(glyph?.svg).toContain(`viewBox="0 -${upem} ${upem * 0.6} ${upem}"`);
+      }
+      for (const data of [merged, filled.ttf as Buffer]) {
+        const font = await openFont(data);
+        const primary = Number(font.glyphForCodePoint(65));
+        const donor = Number(font.glyphForCodePoint(98));
+        expect(font.advanceHeight(primary)).toBe(Math.round(upem * 1.2));
+        expect(font.advanceHeight(donor)).toBe(upem);
+      }
+    },
+  );
+
+  it("uses explicit donor advances including zero and rejects scaled vmtx overflow", async () => {
+    const { mergeFonts } = await importFontext();
+    const first = verticalFont(scriptsFont, 1000, 16_384);
+    for (const height of [0, 1200]) {
+      const input = verticalFont(multiLookupFont, height);
+      const font = await openFont(await mergeFonts(first, input));
+      const donor = Number(font.glyphForCodePoint(98));
+      expect(font.advanceHeight(donor)).toBe(Math.round(16.384 * height));
+    }
+    for (const input of [
+      verticalFont(multiLookupFont, 4000),
+      verticalFont(multiLookupFont, 1000, 1000, 3000),
+    ]) {
+      await expect(mergeFonts(first, input)).rejects.toThrow("vertical metric limits");
+      await expect(
+        extract(first, { ...options, characters: "Ab", donor: { input } }),
+      ).rejects.toThrow("vertical metric limits");
+    }
+  });
+});

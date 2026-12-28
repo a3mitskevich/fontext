@@ -1,5 +1,6 @@
 import type * as Builder from "ot-builder";
 import type { Ot } from "ot-builder";
+import { scalePositioning } from "./merge-positioning";
 
 /**
  * Variable TrueType writes the horizontal origin at zero. Shift each static donor outline
@@ -119,11 +120,15 @@ export function extendDeviceWidths(primary: Ot.Sfnt, merged: Ot.Sfnt): void {
 const signed16 = (value: number) => value >= -0x80_00 && value <= 0x7f_ff;
 
 /** Check every glyph, including unencoded components and layout targets, before narrowing. */
-export function checkScaledGlyphs(font: Ot.Font, { GeometryUtil, Glyph, Var }: typeof Ot): void {
+export function checkScaledGlyphs(
+  font: Ot.Font,
+  hasVerticalMetrics: boolean,
+  { GeometryUtil, Glyph, Var }: typeof Ot,
+): void {
   const round = (value: Ot.Var.Value) => Math.round(Var.Ops.originOf(value));
   const order = font.glyphs.decideOrder();
   for (let id = 0; id < order.length; id++) {
-    const { geometry, horizontal } = order.at(id);
+    const { geometry, horizontal, vertical } = order.at(id);
     const { xMin, yMin, xMax, yMax } = GeometryUtil.apply(GeometryUtil.GetBound, geometry);
     const advance = round(Var.Ops.minus(horizontal.end, horizontal.start));
     if (![xMin, yMin, xMax, yMax].every((value) => signed16(value))) {
@@ -133,6 +138,13 @@ export function checkScaledGlyphs(font: Ot.Font, { GeometryUtil, Glyph, Var }: t
     const extent = lsb + xMax - xMin;
     if (advance < 0 || advance > 0xff_ff || !signed16(lsb) || extent > 0x7f_ff) {
       throw new Error(`Scaled donor glyph ${id} exceeds the TrueType horizontal metric limits`);
+    }
+    if (hasVerticalMetrics) {
+      const height = round(Var.Ops.minus(vertical.start, vertical.end));
+      const top = round(vertical.start) - yMax;
+      if (height < 0 || height > 0xff_ff || !signed16(top) || top + yMax - yMin > 0x7f_ff) {
+        throw new Error(`Scaled donor glyph ${id} exceeds the TrueType vertical metric limits`);
+      }
     }
     // Even valid points on separate contours can be more than one signed delta apart.
     let x = 0;
@@ -173,35 +185,34 @@ export function checkScaledGlyphs(font: Ot.Font, { GeometryUtil, Glyph, Var }: t
 export function scaleDonor(
   font: Ot.Font,
   unitsPerEm: number,
-  { CliProc, Ot, Rectify }: typeof Builder,
+  { CliProc, Ot }: typeof Builder,
 ): void {
   if (unitsPerEm === font.head.unitsPerEm) {
     return;
   }
   const factor = unitsPerEm / font.head.unitsPerEm;
-  const { gpos, gdef } = font;
+  const { gpos } = font;
   font.gpos = null;
-  font.gdef = null;
   CliProc.rebaseFont(font, unitsPerEm);
-  function coordinates(table: string) {
-    const scale = (value: Ot.Var.Value) => {
-      const result = Ot.Var.Ops.scale(factor, value);
-      if (!signed16(Math.round(Ot.Var.Ops.originOf(result)))) {
-        throw new Error(`Scaled donor ${table} coordinate exceeds the signed 16-bit range`);
-      }
-      return result;
-    };
-    return { coord: scale, cv: scale };
-  }
-  const {
-    IdGlyphRefRectifier: glyphs,
-    IdAxisRectifier: axes,
-    IdPointAttachmentRectifier: points,
-  } = Rectify;
   if (gpos) {
-    font.gpos = Rectify.rectifyGposTable(glyphs, axes, coordinates("GPOS"), points, gpos);
+    scalePositioning(
+      gpos,
+      (value) => {
+        const result = Ot.Var.Ops.scale(factor, value);
+        if (!signed16(Math.round(Ot.Var.Ops.originOf(result)))) {
+          throw new Error("Scaled donor GPOS coordinate exceeds the signed 16-bit range");
+        }
+        return result;
+      },
+      Ot,
+    );
+    font.gpos = gpos;
   }
-  if (gdef) {
-    font.gdef = Rectify.rectifyGdefTable(glyphs, coordinates("GDEF"), points, gdef);
+  for (const carets of font.gdef?.ligCarets?.values() ?? []) {
+    for (const caret of carets) {
+      if (!caret.pointAttachment && !signed16(Math.round(Ot.Var.Ops.originOf(caret.x)))) {
+        throw new Error("Scaled donor GDEF coordinate exceeds the signed 16-bit range");
+      }
+    }
   }
 }
