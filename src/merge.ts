@@ -10,7 +10,12 @@ import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
 import { restoreCaretValues } from "./merge-carets";
 import { prepareGlyphClasses } from "./merge-classes";
-import { fixLargeCmap, fixSupplementaryCoverage, readUnicodeFont } from "./merge-cmap";
+import {
+  fixLargeCmap,
+  fixSupplementaryCoverage,
+  readUnicodeFont,
+  updateFixedPitch,
+} from "./merge-cmap";
 import { prepareLayout } from "./merge-layout";
 import {
   checkScaledGlyphs,
@@ -195,6 +200,7 @@ async function combine(
     normalizeOrigins(addition, Ot);
   }
   checkScaledGlyphs(addition, Boolean(basis.vhea), Ot);
+  updateFixedPitch(basis, addition, Ot.Var);
   const kernLoss = prepareLayout(basis, addition, original.tables.get("kern"), Ot);
   const restoreGsub = preserveFeatures(basis.gsub, addition.gsub);
   const restoreGpos = preserveFeatures(basis.gpos, addition.gpos);
@@ -211,8 +217,13 @@ async function combine(
   basis.post ??= new Ot.Post.Table(3, 0);
   preserveVerticalDeltas(basis.gpos, Ot);
   const result = FontIo.writeFont(basis);
+  // The writer averages nonzero uint16 advances into a signed FWORD.
+  const os2 = result.tables.get("OS/2");
+  if (os2 && os2.readInt16BE(2) < 0) {
+    throw new Error("Merged OS/2 xAvgCharWidth exceeds the signed 16-bit range");
+  }
   fixLargeCmap(result, basis);
-  fixSupplementaryCoverage(result.tables.get("OS/2"), first, second);
+  fixSupplementaryCoverage(os2, first, second);
   checkPostNames(result.tables.get("post"));
   sortPairSets(result.tables.get("GPOS"));
   // The writer omits glyf for empty glyphs. Follow hb-subset and pad the empty

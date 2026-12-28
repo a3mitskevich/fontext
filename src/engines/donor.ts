@@ -1,22 +1,26 @@
 import { formsLigature, isVariationSelector, missingFromSelection } from "../core";
-import type { Font } from "../font/font";
+import type { OpenedFont } from "../font/font";
 import { createFont } from "../glyphs";
 import { MalformedFontError } from "../font/reader";
 import { sfntTable, withTable } from "../font/sfnt";
 import { toBuffer } from "../input";
 import { assertMergeInput, mergeWithDiagnostics } from "../merge";
 import type { Optimization } from "../optimization";
-import type { FontWarning, SubsetDonor } from "../types";
+import type { FontWarning, SubsetOption } from "../types";
 import { hbSubset, SubsetFlag } from "./hb-subset";
 import { kernLossWarnings } from "./kerning";
 import type { SubsetSelection } from "./shared";
 import { loadSource, type SourceFont } from "./source";
+
+type Sequence = readonly [base: number, selector: number];
 
 export interface SubsetSource extends SourceFont {
   /** Requested characters known to be available before merging, including ligature inputs. */
   readonly available?: ReadonlySet<number>;
   /** Requested ligatures formed entirely by one of the inputs before merging. */
   readonly formed?: ReadonlySet<string>;
+  /** Explicit Unicode variation sequences supported by the font supplying their base. */
+  readonly sequences?: readonly Sequence[];
   readonly mergeWarnings?: readonly FontWarning[];
   readonly donorGpos?: boolean;
 }
@@ -31,18 +35,55 @@ function requested(selection: SubsetSelection): Set<number> {
   return points;
 }
 
+/** A selector need not have its own nominal glyph. Check only pairs requested together. */
+function variationSequences(
+  texts: readonly string[],
+  primary: OpenedFont,
+  donor: OpenedFont,
+): Sequence[] {
+  const pairs = new Set<string>();
+  for (const text of texts) {
+    for (const [pair] of text.matchAll(/.\p{Variation_Selector}/gsu)) {
+      pairs.add(pair);
+    }
+  }
+  const sequences: Sequence[] = [];
+  for (const [char, variation] of pairs) {
+    const base = Number(char.codePointAt(0));
+    const selector = Number(variation.codePointAt(0));
+    const source = primary.glyphForCodePoint(base) ? primary : donor;
+    if (source.variationGlyph(base, selector)) {
+      sequences.push([base, selector]);
+    }
+  }
+  return sequences;
+}
+
 /** Check the final result too, after layout processing, the optional transform and each split. */
 export function checkSelection(
   selection: SubsetSelection,
-  { available, formed }: SubsetSource,
-  result: Font,
+  { available, formed, sequences }: SubsetSource,
+  result: OpenedFont,
 ): void {
   if (!available) {
     return;
   }
-  for (const cp of requested(selection)) {
+  const points = requested(selection);
+  for (const cp of points) {
     if (available.has(cp) && !result.glyphForCodePoint(cp)) {
       throw new Error(`The subset lost U+${cp.toString(16).toUpperCase()} from an input font`);
+    }
+  }
+  for (const [base, selector] of sequences ?? []) {
+    if (
+      available.has(base) &&
+      points.has(base) &&
+      points.has(selector) &&
+      !result.variationGlyph(base, selector)
+    ) {
+      throw new Error(
+        `The subset lost the variation sequence ${JSON.stringify(String.fromCodePoint(base, selector))}`,
+      );
     }
   }
   for (const text of selection.ligatures ?? []) {
@@ -57,10 +98,18 @@ async function formedLigatures(
   texts: readonly string[],
   points: ReadonlySet<number>,
   source: SourceFont,
-  original: Font,
+  original: OpenedFont,
 ): Promise<string[]> {
   const own = texts.filter((text) =>
-    [...text].every((char) => points.has(char.codePointAt(0) ?? 0)),
+    [...text].every((char, index, chars) => {
+      const cp = Number(char.codePointAt(0));
+      return (
+        points.has(cp) ||
+        (index > 0 &&
+          isVariationSelector(cp) &&
+          original.variationGlyph(Number(chars[index - 1].codePointAt(0)), cp))
+      );
+    }),
   );
   if (own.length === 0) {
     return [];
@@ -103,10 +152,12 @@ async function preparePrimary(content: Buffer, points: ReadonlySet<number>, drop
 export async function addDonor(
   primary: SourceFont,
   selection: SubsetSelection,
-  donor: SubsetDonor,
+  { donor, ignoreControls, characters = "" }: SubsetOption,
   { dropTables, layoutFeatures, glyphNames }: Optimization,
-  ignoreControls = false,
 ): Promise<SubsetSource> {
+  if (!donor) {
+    return primary;
+  }
   // Use original coverage so instancing cannot change which input wins an overlap.
   const first = await createFont(primary.input);
   const points = requested(selection);
@@ -163,6 +214,7 @@ export async function addDonor(
     content,
     available,
     formed,
+    sequences: variationSequences([characters, ...ligatures], first, font),
     donorGpos: !Object.hasOwn(primary.inputTables, "GPOS") && Boolean(sfntTable(content, "GPOS")),
     mergeWarnings: kernLoss ? kernLossWarnings(kernLoss) : warnings,
   };

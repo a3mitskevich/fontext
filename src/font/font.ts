@@ -53,6 +53,11 @@ export interface Font {
   advanceHeight: (glyph: number) => number;
 }
 
+/** Internal access to format 14, separate from the public browser Font interface. */
+export interface OpenedFont extends Font {
+  variationGlyph: (base: number, selector: number) => number | undefined;
+}
+
 type HarfBuzz = typeof HarfBuzzModule;
 type Face = InstanceType<HarfBuzz["Face"]>;
 type HbFont = InstanceType<HarfBuzz["Font"]>;
@@ -148,7 +153,7 @@ function parseFeatures(hb: HarfBuzz, features: readonly string[]): HbFeature[] {
  * WebAssembly module with top-level await, which a static import would pass on to this package
  * and break `require()` of it.
  */
-export async function openFont(sfnt: Uint8Array): Promise<Font> {
+export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
   const hb: HarfBuzz = await import("harfbuzzjs");
   const face = new hb.Face(new hb.Blob(sfnt), 0);
   const head = tableOf(face, "head");
@@ -177,6 +182,7 @@ export async function openFont(sfnt: Uint8Array): Promise<Font> {
         max,
       })),
     glyphForCodePoint,
+    variationGlyph: (base, selector) => font.variationGlyph(base, selector),
     stringsForGlyph: (glyph) => strings.get(glyph) ?? [],
     shape(text, features = []) {
       const buffer = new hb.Buffer();
