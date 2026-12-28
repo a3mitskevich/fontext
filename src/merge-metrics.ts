@@ -114,3 +114,53 @@ export function extendDeviceWidths(primary: Ot.Sfnt, merged: Ot.Sfnt): void {
     merged.tables.set("hdmx", result.subarray(0, HEADER + kept * size));
   }
 }
+
+const signed16 = (value: number) => value >= -0x80_00 && value <= 0x7f_ff;
+
+/** Check every glyph, including unencoded components and layout targets, before narrowing. */
+export function checkScaledGlyphs(font: Ot.Font, { GeometryUtil, Glyph, Var }: typeof Ot): void {
+  const round = (value: Ot.Var.Value) => Math.round(Var.Ops.originOf(value));
+  const order = font.glyphs.decideOrder();
+  for (let id = 0; id < order.length; id++) {
+    const { geometry, horizontal } = order.at(id);
+    const { xMin, yMin, xMax, yMax } = GeometryUtil.apply(GeometryUtil.GetBound, geometry);
+    const advance = round(Var.Ops.minus(horizontal.end, horizontal.start));
+    if (![xMin, yMin, xMax, yMax].every((value) => signed16(value))) {
+      throw new Error(`Scaled donor glyph ${id} exceeds the TrueType outline bounds`);
+    }
+    const lsb = xMin - round(horizontal.start);
+    const extent = lsb + xMax - xMin;
+    if (advance < 0 || advance > 0xff_ff || !signed16(lsb) || extent > 0x7f_ff) {
+      throw new Error(`Scaled donor glyph ${id} exceeds the TrueType horizontal metric limits`);
+    }
+    // Even valid points on separate contours can be more than one signed delta apart.
+    let x = 0;
+    let y = 0;
+    const fits = (item: Ot.Glyph.Geometry): boolean => {
+      if (item.type === Glyph.GeometryType.GeometryList) {
+        return item.items.every((child) => fits(child));
+      }
+      if (item.type === Glyph.GeometryType.TtReference) {
+        return (
+          Boolean(item.pointAttachment) ||
+          (signed16(round(item.transform.dx)) && signed16(round(item.transform.dy)))
+        );
+      }
+      for (const contour of item.contours) {
+        for (const point of contour) {
+          const nextX = round(point.x);
+          const nextY = round(point.y);
+          if (!signed16(nextX - x) || !signed16(nextY - y)) {
+            return false;
+          }
+          x = nextX;
+          y = nextY;
+        }
+      }
+      return true;
+    };
+    if (geometry && !fits(geometry)) {
+      throw new Error(`Scaled donor glyph ${id} exceeds the TrueType coordinate delta limits`);
+    }
+  }
+}

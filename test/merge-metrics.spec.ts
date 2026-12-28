@@ -1,5 +1,6 @@
-import { FontIo, Ot } from "ot-builder";
+import { CliProc, FontIo, Ot } from "ot-builder";
 import { describe, expect, it } from "vitest";
+import { checkPostNames } from "../src/merge";
 import { openFont } from "../src/font/font";
 import { requiredSfntTable, sfntTable, withTable } from "../src/font/sfnt";
 import { glyphCount } from "../src/font/tables";
@@ -7,6 +8,7 @@ import type { SubsetOption } from "../src";
 import {
   extract,
   importFontext,
+  multiLookupFont,
   scriptsFont,
   textFont,
   ttfOriginalFont,
@@ -140,5 +142,40 @@ describe("merged metrics", () => {
       expect(sfntTable(dropped.ttf as Buffer, "hdmx")).toBeUndefined();
       expect(sfntTable(dropped.ttf as Buffer, "VDMX")).toBeUndefined();
     }
+  });
+});
+
+describe("TrueType limits", () => {
+  it.each([
+    [100, 2200, "outline bounds"],
+    [-1200, 1200, "coordinate delta"],
+  ] as const)("rejects an unrepresentable outline scaled from %i to %i", async (x1, x2, reason) => {
+    const { mergeFonts } = await importFontext();
+    const first = FontIo.readFont(FontIo.readSfntOtf(scriptsFont), Ot.ListGlyphStoreFactory);
+    CliProc.rebaseFont(first, 16_384);
+    const primary = FontIo.writeSfntOtf(FontIo.writeFont(first));
+    const second = FontIo.readFont(FontIo.readSfntOtf(multiLookupFont), Ot.ListGlyphStoreFactory);
+    const geometry = second.cmap?.unicode.get(98)?.geometry;
+    expect.assert(geometry?.type === Ot.Glyph.GeometryType.ContourSet);
+    const contour = geometry.contours[0];
+    contour[0] = { ...contour[0], x: x1 };
+    contour[1] = { ...contour[1], x: x2 };
+    const input = FontIo.writeSfntOtf(FontIo.writeFont(second));
+    await expect(mergeFonts(primary, input)).rejects.toThrow(reason);
+    await expect(
+      extract(primary, { ...options, characters: "Ab", donor: { input } }),
+    ).rejects.toThrow(reason);
+  });
+
+  it("counts only custom post names at the last representable index", () => {
+    // One standard name and 65,278 Pascal strings of length one fit. One more wraps.
+    const count = 65_279;
+    const start = 34 + 2 * count;
+    const post = Buffer.alloc(start + 2 * count);
+    post.writeUInt16BE(2);
+    post.writeUInt16BE(count, 32);
+    post.fill(Buffer.from([1, 65]), start);
+    expect(() => checkPostNames(post.subarray(0, -2))).not.toThrow();
+    expect(() => checkPostNames(post)).toThrow("maximum 65278");
   });
 });

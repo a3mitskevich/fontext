@@ -1,4 +1,4 @@
-import { formsLigature, missingFromSelection } from "../core";
+import { formsLigature, isVariationSelector, missingFromSelection } from "../core";
 import type { Font } from "../font/font";
 import { createFont } from "../glyphs";
 import { MalformedFontError } from "../font/reader";
@@ -103,7 +103,7 @@ export async function addDonor(
   primary: SourceFont,
   selection: SubsetSelection,
   donor: SubsetDonor,
-  { dropTables, layoutFeatures }: Optimization,
+  { dropTables, layoutFeatures, glyphNames }: Optimization,
   ignoreControls = false,
 ): Promise<SubsetSource> {
   // Use original coverage so instancing cannot change which input wins an overlap.
@@ -131,11 +131,12 @@ export async function addDonor(
   // Exclude unwanted kerning before merging so it cannot change how the primary kerns.
   // Keep GSUB intact until the final pass checks the requested ligatures.
   const supplement = await hbSubset(second.content, {
-    unicodes: extra,
+    // HarfBuzz needs both members of a variation sequence to retain its format 14 mapping.
+    unicodes: [...extra, ...[...points].filter((cp) => isVariationSelector(cp))],
     layoutFeatures:
       typeof layoutFeatures === "string" ? "*" : [...layoutFeatures, ...font.gsubFeatures()],
     dropTables: dropTables.includes("GPOS") ? ["MATH", "GPOS"] : ["MATH"],
-    flags: SubsetFlag.NO_HINTING | SubsetFlag.GLYPH_NAMES,
+    flags: SubsetFlag.NO_HINTING | (glyphNames ? SubsetFlag.GLYPH_NAMES : 0),
   });
   const { base, warnings } = await preparePrimary(
     primary.content,
@@ -147,7 +148,7 @@ export async function addDonor(
     ...(await formedLigatures(ligatures, available, primary, first)),
     ...(await formedLigatures(ligatures, extra, second, font)),
   ]);
-  const { content, kernLoss } = await mergeWithDiagnostics(base, supplement);
+  const { content, kernLoss } = await mergeWithDiagnostics(base, supplement, glyphNames);
   for (const cp of extra) {
     available.add(cp);
   }

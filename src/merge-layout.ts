@@ -9,33 +9,60 @@ function fallbackScript<L>({ scripts }: Ot.GsubGpos.TableT<L>) {
   return scripts.get("DFLT") ?? scripts.get("dflt") ?? scripts.get("latn");
 }
 
-/**
- * An explicit script in either font masks DFLT in the other. The same applies to a named
- * language and the script's default language. Resolve each side's fallbacks before combining
- * features, sharing lookups but never adding languages to the fallback script itself.
- */
-function extendScripts<L>(table: Layout<L>, other: Layout<L>): void {
-  if (!table || !other) {
-    return;
-  }
-  const fallback = fallbackScript(table);
-  for (const [tag, incoming] of other.scripts) {
-    const script = table.scripts.get(tag) ?? fallback;
-    if (script) {
-      const languages = new Map(script.languages);
-      for (const language of incoming.languages.keys()) {
-        if (script.defaultLanguage && !languages.has(language)) {
-          languages.set(language, script.defaultLanguage);
-        }
-      }
-      table.scripts.set(tag, { defaultLanguage: script.defaultLanguage, languages });
-    }
-  }
+// A newer script tag takes precedence over the old one for the entire merged font.
+// Use the original table's most specific available tag before falling back to DFLT.
+const scriptVersions = [
+  ["bng3", "bng2", "beng"],
+  ["dev3", "dev2", "deva"],
+  ["gjr3", "gjr2", "gujr"],
+  ["gur3", "gur2", "guru"],
+  ["knd3", "knd2", "knda"],
+  ["mlm3", "mlm2", "mlym"],
+  ["ory3", "ory2", "orya"],
+  ["tml3", "tml2", "taml"],
+  ["tel3", "tel2", "telu"],
+  ["mym2", "mymr"],
+];
+
+function resolveScript<L>(table: Ot.GsubGpos.TableT<L>, tag: string) {
+  const versions = scriptVersions.find((group) => group.includes(tag));
+  return (
+    table.scripts.get(tag) ??
+    versions?.map((key) => table.scripts.get(key)).find(Boolean) ??
+    fallbackScript(table)
+  );
 }
 
+function extendLanguages<L>(script: Ot.GsubGpos.ScriptT<L>, other: Ot.GsubGpos.ScriptT<L>) {
+  const { defaultLanguage } = script;
+  const languages = new Map(script.languages);
+  if (defaultLanguage) {
+    for (const language of other.languages.keys()) {
+      if (!languages.has(language)) {
+        languages.set(language, defaultLanguage);
+      }
+    }
+  }
+  return { defaultLanguage, languages };
+}
+
+/** Resolve both sides against their original scripts, before any fallback is materialized. */
 function alignScripts<L>(first: Layout<L>, second: Layout<L>): void {
-  extendScripts(first, second);
-  extendScripts(second, first);
+  if (!first || !second) {
+    return;
+  }
+  const left = new Map(first.scripts);
+  const right = new Map(second.scripts);
+  for (const tag of new Set([...left.keys(), ...right.keys()])) {
+    const a = resolveScript(first, tag);
+    const b = resolveScript(second, tag);
+    if (a && b) {
+      left.set(tag, extendLanguages(a, b));
+      right.set(tag, extendLanguages(b, a));
+    }
+  }
+  first.scripts = left;
+  second.scripts = right;
 }
 
 const hasKern = (font: Ot.Font) => font.gpos?.features.some(({ tag }) => tag === "kern");

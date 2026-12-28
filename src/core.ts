@@ -113,6 +113,10 @@ export function assertGlyphsSelected(
   }
 }
 
+/** Format 14 selectors can select a glyph without a nominal cmap entry of their own. */
+export const isVariationSelector = (codePoint: number) =>
+  /^\p{Variation_Selector}$/u.test(String.fromCodePoint(codePoint));
+
 // Control characters (line feed, tab) and default ignorable ones (ZWJ, variation selectors)
 const CONTROL_OR_IGNORABLE = /^[\p{Cc}\p{Default_Ignorable_Code_Point}]$/u;
 
