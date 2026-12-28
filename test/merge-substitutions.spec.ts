@@ -7,10 +7,13 @@ const decode = (input: Buffer) =>
   FontIo.readFont(FontIo.readSfntOtf(input), Ot.ListGlyphStoreFactory);
 const encode = (font: Ot.Font) => FontIo.writeSfntOtf(FontIo.writeFont(font));
 
-function positions(bytes: Buffer, text: string) {
+function positions(bytes: Buffer, text: string, language?: string) {
   const buffer = new hb.Buffer();
   buffer.addText(text);
   buffer.guessSegmentProperties();
+  if (language) {
+    buffer.setLanguage(language);
+  }
   const font = new hb.Font(new hb.Face(new hb.Blob(bytes), 0));
   hb.shape(font, buffer);
   return buffer.getGlyphInfosAndPositions().map(({ xAdvance, xOffset }) => [xAdvance, xOffset]);
@@ -132,6 +135,80 @@ describe("inferred classes of GSUB targets", () => {
     const input = filteredLigature(2, [65, 0x03_01]);
     for (const data of [input, ...(await combined(input, "A\u0301"))]) {
       expect(positions(data, "A\u0301")).toEqual([[600, 0]]);
+    }
+  });
+});
+
+describe("scaled donor substitutions", () => {
+  it("keeps an explicit language that opts out of the default ligature", async () => {
+    const { mergeFonts } = await importFontext();
+    const primary = decode(multiLookupFont);
+    primary.head.unitsPerEm = 2000;
+    primary.cmap?.unicode.delete(102);
+    primary.cmap?.unicode.delete(105);
+    const donor = decode(scriptsFont);
+    const { gsub } = donor;
+    expect.assert(gsub);
+    const latin = gsub.scripts.get("DFLT");
+    expect.assert(latin);
+    latin.languages.set("TRK ", { requiredFeature: null, features: [] });
+    gsub.scripts = new Map([["latn", latin]]);
+    const input = encode(donor);
+    for (const data of [input, await mergeFonts(encode(primary), input)]) {
+      expect(positions(data, "fi", "tr")).toHaveLength(2);
+      expect(positions(data, "fi", "en")).toHaveLength(1);
+    }
+  });
+
+  it("keeps a contextual exception ahead of a substitution when scaling the donor", async () => {
+    const { mergeFonts } = await importFontext();
+    const primary = decode(scriptsFont);
+    primary.head.unitsPerEm = 2000;
+    const first = encode(primary);
+    const font = decode(multiLookupFont);
+    const b = mapped(font, 98);
+    const c = mapped(font, 99);
+    const alternate = mapped(font, 100);
+    alternate.horizontal = { start: 0, end: 888 };
+    const replace = new Ot.Gsub.Single();
+    replace.mapping.set(b, alternate);
+    // "ignore sub b' c" consumes the match without applying another lookup.
+    const chain = new Ot.Gsub.Chaining();
+    chain.rules = [
+      { match: [new Set([b]), new Set([c])], inputBegins: 0, inputEnds: 1, applications: [] },
+      {
+        match: [new Set([b])],
+        inputBegins: 0,
+        inputEnds: 1,
+        applications: [{ at: 0, apply: replace }],
+      },
+    ];
+    const feature = { tag: "calt", lookups: [chain] };
+    const language = { requiredFeature: null, features: [feature] };
+    font.gsub = new Ot.Gsub.Table(
+      new Map([["DFLT", { defaultLanguage: language, languages: new Map() }]]),
+      [feature],
+      [chain, replace],
+    );
+    const input = encode(font);
+    expect(positions(input, "bc")).toEqual([
+      [600, 0],
+      [600, 0],
+    ]);
+    expect(positions(input, "b")).toEqual([[888, 0]]);
+    const result = await extract(first, {
+      engine: "subset",
+      fontName: "Context",
+      formats: ["ttf"],
+      characters: "Abc",
+      donor: { input },
+    });
+    for (const data of [await mergeFonts(first, input), result.ttf as Buffer]) {
+      expect(positions(data, "bc")).toEqual([
+        [1200, 0],
+        [1200, 0],
+      ]);
+      expect(positions(data, "b")).toEqual([[1776, 0]]);
     }
   });
 });

@@ -10,7 +10,7 @@ import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
 import { restoreCaretValues } from "./merge-carets";
 import { prepareGlyphClasses } from "./merge-classes";
-import { useUnicodeMap } from "./merge-cmap";
+import { fixSupplementaryCoverage, readUnicodeFont } from "./merge-cmap";
 import { prepareLayout } from "./merge-layout";
 import {
   checkScaledGlyphs,
@@ -139,15 +139,15 @@ interface MergedFont {
   readonly kernLoss: KernLoss | MalformedFontError | undefined;
 }
 
-function readMergeFont(sfnt: Ot.Sfnt, { FontIo, Ot }: typeof Builder) {
+function readMergeFont(sfnt: Ot.Sfnt, source: Font, builder: typeof Builder) {
   // Some static fonts (including DejaVu) set bit 1 despite individual xMin/lsb differences.
   // Read origins from glyf and hmtx like HarfBuzz. The writer recomputes this bit on output.
   const head = sfnt.tables.get("head");
   if (head && !sfnt.tables.has("fvar")) {
-    const flags = head.readUInt16BE(HEAD_FLAGS) & ~Ot.Head.Flags.LeftSidebearingAtX0;
+    const flags = head.readUInt16BE(HEAD_FLAGS) & ~builder.Ot.Head.Flags.LeftSidebearingAtX0;
     head.writeUInt16BE(flags, HEAD_FLAGS);
   }
-  return FontIo.readFont(sfnt, Ot.ListGlyphStoreFactory);
+  return readUnicodeFont(sfnt, source, builder);
 }
 
 async function combine(
@@ -166,12 +166,10 @@ async function combine(
   const math = original.tables.get("MATH");
   original.tables.delete("MATH");
   other.tables.delete("MATH");
-  const basis = readMergeFont(original, builder);
-  const addition = readMergeFont(other, builder);
+  const basis = readMergeFont(original, first, builder);
+  const addition = readMergeFont(other, second, builder);
   await restoreCaretValues(basis, original, Ot.Var);
   await restoreCaretValues(addition, other, Ot.Var);
-  useUnicodeMap(basis, first, original);
-  useUnicodeMap(addition, second, other);
   prepareGlyphClasses(basis, addition, original, other, Ot);
   // Instructions from a different font can reference incompatible fpgm, prep and cvt programs.
   for (const glyph of addition.glyphs.decideOrder()) {
@@ -209,6 +207,7 @@ async function combine(
   basis.post ??= new Ot.Post.Table(3, 0);
   preserveVerticalDeltas(basis.gpos, Ot);
   const result = FontIo.writeFont(basis);
+  fixSupplementaryCoverage(result.tables.get("OS/2"), first, second);
   checkPostNames(result.tables.get("post"));
   sortPairSets(result.tables.get("GPOS"));
   if (math) {

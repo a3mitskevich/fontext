@@ -1,7 +1,9 @@
 import { FontIo, type Ot } from "ot-builder";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { withTable } from "../src/font/sfnt";
-import { extract, importFontext, multiLookupFont, scriptsFont } from "./setup";
+import type { SubsetOption } from "../src";
+import { openFont } from "../src/font/font";
+import { requiredSfntTable, withTable } from "../src/font/sfnt";
+import { extract, importFontext, multiLookupFont, scriptsFont, ttfOriginalFont } from "./setup";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -17,6 +19,73 @@ function changeOutput(change: (font: Ot.Font) => void): void {
 }
 
 describe("mergeFonts integrity checks", () => {
+  it("reports supplementary Unicode coverage in OS/2 even without any BMP glyphs", async () => {
+    const { mergeFonts } = await importFontext();
+    const options = {
+      engine: "subset",
+      fontName: "Planes",
+      formats: ["ttf"],
+    } satisfies SubsetOption;
+    const symbol = String.fromCodePoint(0x10_ff_fd);
+    const { ttf: icon } = await extract(ttfOriginalFont, { ...options, characters: symbol });
+    const { ttf: letter } = await extract(scriptsFont, { ...options, characters: "A" });
+    expect.assert(icon);
+    expect.assert(letter);
+    const { ttf: filled } = await extract(letter, {
+      ...options,
+      characters: `A${symbol}`,
+      donor: { input: icon },
+    });
+    expect.assert(filled);
+    for (const [data, first] of [
+      [await mergeFonts(icon, icon), 0xff_ff],
+      [await mergeFonts(icon, letter), 65],
+      [filled, 65],
+    ] as const) {
+      const os2 = Buffer.from(requiredSfntTable(data, "OS/2"));
+      expect(os2.readUInt16BE(64)).toBe(first);
+      expect(os2.readUInt16BE(66)).toBe(0xff_ff);
+      expect(os2.readUInt32BE(46) & (1 << 25)).toBe(1 << 25);
+    }
+  });
+
+  it("keeps holes in a format 4 glyph array with a nonzero delta", async () => {
+    const { mergeFonts } = await importFontext();
+    const source = await openFont(scriptsFont);
+    const a = Number(source.glyphForCodePoint(65));
+    const v = Number(source.glyphForCodePoint(86));
+    // A..C and the sentinel. Delta -1 applies to the two nonzero entries only.
+    const header = [0, 1, 3, 1, 0, 12, 4, 38, 0, 4, 4, 1, 0];
+    const segments = [67, 0xff_ff, 0, 65, 0xff_ff, 0xff_ff, 1, 4, 0];
+    const words = [...header, ...segments, a + 1, 0, v + 1];
+    const cmap = Buffer.alloc(2 * words.length);
+    words.forEach((value, i) => cmap.writeUInt16BE(value, i * 2));
+    const first = Buffer.from(withTable(scriptsFont, "cmap", cmap));
+    const options = { engine: "subset", fontName: "Gaps", formats: ["ttf"] } satisfies SubsetOption;
+    const { ttf: other } = await extract(multiLookupFont, { ...options, characters: "b" });
+    expect.assert(other);
+    const filled = await extract(first, {
+      ...options,
+      characters: "ABCb",
+      donor: { input: other },
+    });
+    for (const data of [
+      await mergeFonts(first, other),
+      await mergeFonts(other, first),
+      filled.ttf as Buffer,
+    ]) {
+      const font = await openFont(data);
+      expect(font.codePoints).toEqual([65, 67, 98]);
+      const firstId = Number(font.glyphForCodePoint(65));
+      const lastId = Number(font.glyphForCodePoint(67));
+      expect(font.svgPath(firstId)).toBe(source.svgPath(a));
+      expect(font.svgPath(lastId)).toBe(source.svgPath(v));
+    }
+    expect(filled.warnings).toEqual([
+      { code: "missing-characters", message: expect.stringContaining("U+0042") },
+    ]);
+  });
+
   it.each(["name", "OS/2"])("rejects a primary without the required %s table", async (tag) => {
     const { mergeFonts } = await importFontext();
     const incomplete = FontIo.readSfntOtf(scriptsFont);

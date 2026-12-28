@@ -191,9 +191,13 @@ export function scaleDonor(
     return;
   }
   const factor = unitsPerEm / font.head.unitsPerEm;
-  const { gpos } = font;
+  // GSUB has no coordinates. The generic rectifier drops contextual exceptions
+  // (zero lookup applications) and explicit language systems with no features.
+  const { gpos, gsub } = font;
+  font.gsub = null;
   font.gpos = null;
   CliProc.rebaseFont(font, unitsPerEm);
+  font.gsub = gsub;
   if (gpos) {
     scalePositioning(
       gpos,

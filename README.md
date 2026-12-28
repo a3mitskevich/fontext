@@ -642,6 +642,9 @@ const { woff2, warnings } = await extract(latinTtf, {
   the first font has none. Check marks even within one script if only one font has GPOS.
   A language system can have only one required feature per layout table. The merge rejects
   conflicting required feature tags in the same script and language.
+  `mergeFonts` keeps explicit language systems with no features. HarfBuzz subsetting can
+  remove them, allowing the default features to apply in that language, for example
+  an `fi` ligature in Turkish. This also applies when using a donor.
   Verify representative words and combining marks with the intended renderer.
 
 Both APIs are available from the Node.js entry point. The merge path loads `ot-builder` on demand.
