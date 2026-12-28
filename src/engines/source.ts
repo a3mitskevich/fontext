@@ -2,6 +2,7 @@ import type { Axes, TableSizes } from "../types";
 import { toSfnt } from "../font/container";
 import { openFont, type VariationAxis } from "../font/font";
 import { emptyTruncatedTables, omitTruncatedMetadata, sfntTable, withTable } from "../font/sfnt";
+import { glyphCount } from "../font/tables";
 import { prepareSubsetCmap } from "../merge-cmap";
 import { expandLegacyOs2, LEGACY_OS2_LENGTH } from "../merge-metrics";
 import { decodeWoff2 } from "../woff2";
@@ -28,6 +29,34 @@ export interface SourceFont {
 
 const toBuffer = (data: Uint8Array): Buffer =>
   Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+
+const POST_HEADER = 32;
+const MACINTOSH_NAMES = 258;
+
+/**
+ * Format 1 uses the glyph ID as the Macintosh name index. HarfBuzz keeps that
+ * header even when subsetting renumbers glyphs. Make the indices explicit in
+ * format 2 before either input is reduced, while the original order is known.
+ */
+function expandPostNames(sfnt: Uint8Array): Uint8Array {
+  const post = sfntTable(sfnt, "post");
+  if (!post || toBuffer(post).readUInt32BE() !== 0x00_01_00_00) {
+    return sfnt;
+  }
+  const maxp = sfntTable(sfnt, "maxp");
+  const count = maxp && glyphCount(maxp);
+  if (!count || count > MACINTOSH_NAMES) {
+    return sfnt;
+  }
+  const names = Buffer.alloc(POST_HEADER + 2 + 2 * count);
+  names.set(post);
+  names.writeUInt16BE(2);
+  names.writeUInt16BE(count, POST_HEADER);
+  for (let id = 0; id < count; id++) {
+    names.writeUInt16BE(id, POST_HEADER + 2 + 2 * id);
+  }
+  return withTable(emptyTruncatedTables(sfnt), "post", names);
+}
 
 /**
  * HarfBuzz skips style names and can fail to pin axes with STAT 1.0. Give the
@@ -66,6 +95,9 @@ export async function loadSource(input: Buffer, axes: Axes | undefined): Promise
   const { axes: inputAxes } = font;
   const inputTables = tableSizes(sfnt);
   let mapped = prepareSubsetCmap(omitTruncatedMetadata(sfnt), font);
+  if (inputTables.post === POST_HEADER) {
+    mapped = expandPostNames(mapped);
+  }
   if (inputTables["OS/2"] === LEGACY_OS2_LENGTH) {
     const os2 = expandLegacyOs2(sfntTable(sfnt, "OS/2"), sfntTable(sfnt, "hhea"));
     if (os2) {

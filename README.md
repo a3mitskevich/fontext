@@ -644,6 +644,8 @@ const { woff2, warnings } = await extract(latinTtf, {
   Custom tables may be lost.
 - If either font has glyph names, the merged TTF uses `post` format 2. Unnamed glyphs get
   generated names and duplicate names get numeric suffixes in glyph order.
+  Before subsetting, Fontext converts the implicit Macintosh names of `post` format 1
+  to explicit format 2 indices so names follow their glyphs through renumbering.
   Format 2 allows up to 65,278 custom names in addition to the 258 standard names.
   Set `glyphNames: true` to keep these names in a subset. Without it, the donor path skips
   naming the combined glyphs. If the primary lacks `post` and no names are kept,
