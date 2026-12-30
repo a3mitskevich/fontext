@@ -1,8 +1,36 @@
-import { formsLigature } from "../core";
-import { type Font, openFont } from "../font/font";
+import { type Font, type OpenedFont, openFont } from "../font/font";
 
 const quoted = (texts: readonly string[]): string =>
   texts.map((text) => JSON.stringify(text)).join(", ");
+
+/** The glyph when shaping gives exactly one glyph other than .notdef. */
+function singleGlyph(font: Font, text: string, features?: readonly string[]): number | undefined {
+  const [first, second] = font.shape(text, features);
+  return first?.id && !second ? first.id : undefined;
+}
+
+/**
+ * Subsetting renumbers glyphs. Map a remaining base or variation glyph back through the
+ * source cmap. Glyphs reachable only by substitution have no such mapping.
+ */
+function sourceGlyph(
+  source: OpenedFont,
+  output: OpenedFont,
+  text: string,
+  glyph: number,
+): number | undefined {
+  const [char] = output.stringsForGlyph(glyph);
+  if (char !== undefined) {
+    return source.glyphForCodePoint(Number(char.codePointAt(0)));
+  }
+  for (const [pair] of text.matchAll(/.\p{Variation_Selector}/gsu)) {
+    const [base, selector] = [...pair].map((c) => Number(c.codePointAt(0)));
+    if (output.variationGlyph(base, selector) === glyph) {
+      return source.variationGlyph(base, selector);
+    }
+  }
+  return undefined;
+}
 
 function lostLigaturesError(lost: readonly string[], needed: readonly string[]): Error {
   const advice =
@@ -18,28 +46,40 @@ function lostLigaturesError(lost: readonly string[], needed: readonly string[]):
  * that nothing reaches. Ligatures the source doesn't form keep their letters, as before.
  */
 export async function assertLigaturesKept(
-  source: Font,
+  source: OpenedFont,
   subset: Uint8Array,
   ligatures: readonly string[],
   droppedGsub = false,
 ): Promise<void> {
-  const formed = ligatures.filter((text) => formsLigature(source, text));
+  const formed = ligatures.flatMap((text) => {
+    const id = singleGlyph(source, text);
+    return id === undefined ? [] : [{ text, id }];
+  });
   if (formed.length === 0) {
     return;
   }
   const output = await openFont(subset);
-  const lost = formed.filter((text) => !formsLigature(output, text));
+  const lost = formed.filter(({ text, id }) => {
+    const glyph = singleGlyph(output, text);
+    if (glyph === undefined) {
+      return true;
+    }
+    // HarfBuzz can hide a selector and leave just the base when GSUB is gone.
+    const original = sourceGlyph(source, output, text, glyph);
+    return original !== undefined && original !== id;
+  });
   if (lost.length === 0) {
     return;
   }
+  const texts = lost.map(({ text }) => text);
   if (droppedGsub) {
-    throw new Error(`Cannot drop GSUB: required for ligatures ${quoted(lost)}`);
+    throw new Error(`Cannot drop GSUB: required for ligatures ${quoted(texts)}`);
   }
-  // A left out feature is needed when turning it off in the source unforms a lost ligature
+  // Disabling a required feature in the source changes the resulting glyph.
   const kept = new Set(output.gsubFeatures());
   const needed = source
     .gsubFeatures()
     .filter((tag) => !kept.has(tag))
-    .filter((tag) => lost.some((text) => !formsLigature(source, text, [`-${tag}`])));
-  throw lostLigaturesError(lost, needed);
+    .filter((tag) => lost.some(({ text, id }) => singleGlyph(source, text, [`-${tag}`]) !== id));
+  throw lostLigaturesError(texts, needed);
 }
