@@ -185,12 +185,13 @@ describe("resolveOptimization", () => {
 });
 
 describe("optimization option validation", () => {
+  it.each([undefined, "icon", "convert"])("should omit geometry for %s", (engine) => {
+    expect(() => assertOptimizationOptions({ engine, preset: "web" })).toThrow(
+      new Error('Invalid preset: "web". Valid presets: web-font, outline-render'),
+    );
+  });
+
   it.each([
-    [
-      "an unknown preset",
-      { preset: "web" },
-      'Invalid preset: "web". Valid presets: web-font, outline-render, geometry',
-    ],
     ["a preset that is not a string", { preset: 1 }, "Invalid preset: 1"],
     ["an array as a preset", { preset: ["geometry"] }, "Invalid preset"],
     ["a preset named after an object property", { preset: "toString" }, "Invalid preset"],
@@ -285,8 +286,6 @@ describe("optimization option validation", () => {
   });
 
   it.each([
-    ["icon", ttfOriginalFont, { ...icon, preset: "geometry" }, "requires the subset engine"],
-    ["convert", textFont, { ...convert, preset: "geometry" }, "requires the subset engine"],
     ["subset", textFont, { engine: "subset", characters: "abc", hinting: 0 }, "hinting"],
     ["icon", ttfOriginalFont, { ligatures: ["home"], layoutFeatures: "some" }, "layoutFeatures"],
     ["convert", textFont, { engine: "convert", nameIds: [70_000] }, "Invalid name id(s): 70000"],

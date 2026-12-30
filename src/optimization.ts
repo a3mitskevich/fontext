@@ -255,12 +255,14 @@ export function assertOptimizationOptions(option: Readonly<Record<string, unknow
     axes,
     transform,
   } = option;
+  const supportsGeometry = option.engine === "subset";
   if (preset !== undefined && (typeof preset !== "string" || !Object.hasOwn(PRESETS, preset))) {
+    const valid = Object.keys(PRESETS).filter((name) => name !== "geometry" || supportsGeometry);
     throw new Error(
-      `Invalid preset: ${JSON.stringify(preset)}. Valid presets: ${Object.keys(PRESETS).join(", ")}`,
+      `Invalid preset: ${JSON.stringify(preset)}. Valid presets: ${valid.join(", ")}`,
     );
   }
-  if (preset === "geometry" && option.engine !== "subset") {
+  if (preset === "geometry" && !supportsGeometry) {
     throw new Error("The geometry preset requires the subset engine");
   }
   const flags = Object.entries({ hinting, glyphNames, desubroutinize, notdefOutline });

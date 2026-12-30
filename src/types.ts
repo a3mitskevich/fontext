@@ -182,7 +182,7 @@ interface BaseOption {
   formats?: Formats[];
   safariFix?: boolean;
   silent?: boolean;
-  /** A named set of the optimization options, see `Preset`; explicit options override it. */
+  /** Explicit options override this preset. Only the subset engine accepts `geometry` at runtime. */
   preset?: Preset;
   /**
    * Instance a variable font first: a value pins an axis, `{ min, max }` narrows it (not in the

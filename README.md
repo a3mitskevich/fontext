@@ -361,6 +361,8 @@ is WOFF2. To use several fonts, give each plugin a distinct `moduleId` ending in
 - Font tables are damaged, or the file is cut short so that a table needed to read glyphs runs past its end — `"Malformed GSUB table: ..."`, `"Malformed glyf table: ..."`, `"Malformed WOFF file: ..."` and similar, naming the table and offset
 - Unknown engine, the removed `target` option, or `preserveMetrics: true` outside `icon`
 - Dropping `GSUB` would break a requested ligature — `"Cannot drop GSUB: required for ligatures ..."`
+- Dropping `GDEF` would remove glyph classes a requested ligature needs — `"Cannot drop GDEF: required for ligatures ..."`.
+  Remove `GDEF` from `dropTables` even if `layoutFeatures` already includes the required feature.
 - Missing `fontName` — `"fontName is required"`
 - No glyph selection for the icon or subset engine —
   `"At least one of ligatures, raws, unicodeRanges, or characters must be provided"`
@@ -501,12 +503,18 @@ to 3D text that uses a shaper such as HarfBuzz. A complete character set alone c
 Presets leave `formats` and `axes` unchanged. For a static instance of a variable font, pin every
 axis, e.g. `axes: { wght: 700, "*": "default" }`. Pin a variable donor separately with `donor.axes`.
 
-**Geometry** requires the subset engine. It applies `outline-render` with `layoutFeatures: []`
+**Geometry** requires `engine: "subset"`. All three TypeScript option types accept a `Preset`
+variable for compatibility with existing callers. At runtime, `extract()` rejects `"geometry"`
+with `convert` or `icon`, including when you omit `engine`. For settings that must work with every
+engine, use `Exclude<Preset, "geometry">` in your own code.
+
+The `geometry` preset applies `outline-render` with `layoutFeatures: []`
 and `dropTables: ["GSUB", "GPOS", "GDEF", "kern"]`. Explicit options take priority.
 Setting `layoutFeatures` to `"default"`, `"all"` or a nonempty tag list cancels the automatic table
 drops. An explicit `dropTables` list, even `[]`, replaces the preset list and leaves the feature
 selection unchanged. If a requested `ligatures` entry forms in the source but loses its required
-substitution, extraction fails. Use `outline-render` to keep shaping.
+substitution, extraction fails. To keep shaping, start with `outline-render` and leave `GSUB` and
+`GDEF` out of `dropTables`.
 
 - **Hinting** is most of a hinted TrueType font: Latin and Cyrillic of Liberation Sans take 53 840 → 20 496 bytes as
   TTF (WOFF2 32 272 → 11 224), DejaVu 38 832 → 22 256. `hinting: false` drops `fpgm`, `prep`, `cvt `, `hdmx`,
