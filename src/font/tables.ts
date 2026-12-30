@@ -1,4 +1,5 @@
 import { createReader } from "./reader";
+import { sfntTable } from "./sfnt";
 
 // Seconds between the OpenType epoch (1904-01-01) and the Unix epoch
 const OPENTYPE_EPOCH_OFFSET = 2_082_844_800;
@@ -11,6 +12,21 @@ const HHEA_DESCENDER = 6;
 const VHEA_LONG_METRICS_COUNT = 34;
 const LONG_METRIC_SIZE = 4;
 const MAXP_NUM_GLYPHS = 4;
+
+/**
+ * Face.referenceTable in harfbuzzjs 1.6.2 and 1.6.4 leaks a blob that keeps the whole font in WASM.
+ * Read the sfnt directly, treating empty tables as absent just as HarfBuzz does.
+ */
+export function nonEmptyTable(sfnt: Uint8Array, tag: string): Uint8Array | undefined {
+  const data = sfntTable(sfnt, tag);
+  return data?.length ? data : undefined;
+}
+
+/** Snapshot only tables read after openFont returns. Buffer.slice() would keep a mutable view. */
+export function copyTable(sfnt: Uint8Array, tag: string): Uint8Array | undefined {
+  const data = nonEmptyTable(sfnt, tag);
+  return data && new Uint8Array(data);
+}
 
 /** The head.modified date as Unix time in seconds; dates before 1970 give 0. */
 export function modifiedTime(head: Uint8Array): number {
@@ -30,10 +46,9 @@ export function glyphCount(maxp: Uint8Array): number {
  * built without vertical metrics and reports the em size for every glyph, so vmtx is read here.
  * Glyphs past the last long metric share its advance.
  */
-export function vmtxAdvances(
-  vhea: Uint8Array | undefined,
-  vmtx: Uint8Array | undefined,
-): ((glyph: number) => number) | undefined {
+function vmtxAdvances(sfnt: Uint8Array): ((glyph: number) => number) | undefined {
+  const vhea = nonEmptyTable(sfnt, "vhea");
+  const vmtx = vhea && nonEmptyTable(sfnt, "vmtx");
   if (!vhea || !vmtx) {
     return undefined;
   }
@@ -41,7 +56,7 @@ export function vmtxAdvances(
   if (count === 0) {
     return undefined;
   }
-  const reader = createReader(vmtx, "vmtx table");
+  const reader = createReader(new Uint8Array(vmtx), "vmtx table");
   return (glyph) => reader.uint16(Math.min(glyph, count - 1) * LONG_METRIC_SIZE);
 }
 
@@ -49,10 +64,7 @@ export function vmtxAdvances(
  * The vertical advance of fonts without vmtx: the typographic line height from OS/2 (version 1
  * and later), else the hhea line height. The same fallback fontkit used.
  */
-export function defaultVerticalAdvance(
-  os2: Uint8Array | undefined,
-  hhea: Uint8Array | undefined,
-): number {
+function defaultVerticalAdvance(os2: Uint8Array | undefined, hhea: Uint8Array | undefined): number {
   if (os2) {
     const reader = createReader(os2, "OS/2 table");
     if (reader.uint16(0) > 0) {
@@ -64,4 +76,15 @@ export function defaultVerticalAdvance(
   }
   const reader = createReader(hhea, "hhea table");
   return Math.abs(reader.int16(HHEA_ASCENDER) - reader.int16(HHEA_DESCENDER));
+}
+
+/** Keep fallback metrics lazy so a short OS/2 or hhea only fails a height query. */
+export function verticalAdvance(sfnt: Uint8Array): (glyph: number) => number {
+  const advance = vmtxAdvances(sfnt);
+  if (advance) {
+    return advance;
+  }
+  const os2 = copyTable(sfnt, "OS/2");
+  const hhea = copyTable(sfnt, "hhea");
+  return () => defaultVerticalAdvance(os2, hhea);
 }
