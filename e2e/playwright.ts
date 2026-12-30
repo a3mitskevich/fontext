@@ -13,6 +13,8 @@ const manifest = JSON.parse(
 ) as Manifest;
 
 export const browserCases = selectCases(manifest.cases);
+export const isMergeCase = (item: BrowserCase): boolean =>
+  item.kind === "merge" || item.kind === "kerning";
 
 export async function runCase(
   page: Page,
@@ -26,7 +28,9 @@ export async function runCase(
   const results = (await handle.jsonValue()) as PageResults;
 
   const { checks } = caseResult(results, item, manifest.revision);
-  const diagnostics = checks.filter((check) => check.measurement?.expect === "diagnostic");
+  const diagnostics = checks.filter(
+    (check) => check.kerning || check.measurement?.expect === "diagnostic",
+  );
   if (diagnostics.length > 0) {
     await testInfo.attach("measurements", {
       body: JSON.stringify(diagnostics, null, 2),

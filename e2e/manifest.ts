@@ -1,87 +1,40 @@
-/**
- * What `e2e/generate.mjs` writes to `generated/manifest.json`: the fonts fontext built for each
- * case and what the browser checks them against. Paths are relative to the page.
- */
+import type {
+  BrowserCase,
+  BrowserCall,
+  MergeCase,
+  Sample,
+  CheckResult,
+  PageResults,
+  CaseResult,
+} from "./browser-types";
+export type * from "./browser-types";
 
-export type OutputFormat = "ttf" | "woff" | "woff2" | "eot" | "svg";
-
-/** Formats a browser loads with `FontFace`; EOT is loaded through the TrueType font it wraps. */
-export type LoadableFormat = Exclude<OutputFormat, "svg">;
-
-/**
- * Text rendered with the output font and with the source font. The source font is drawn
- * `referenceScale` times larger: the icon engine scales every glyph so its vertical advance fills
- * the em. `referenceText` draws different text with the source font, and `expect: "mismatch"`
- * means the drawings must differ, which shows the comparison can tell glyphs apart.
- */
-export interface Sample {
-  text: string;
-  referenceScale: number;
-  referenceText?: string;
-  expect: "match" | "mismatch" | "diagnostic";
-  exactAdvance?: boolean;
-  /** The source font kerns the text, so its width must differ from the sum of its characters. */
-  kerned?: boolean;
-}
-
-/** Vertical metrics in em units every browser should use once `safariFix` is applied. */
-export interface Metrics {
-  ascent: number;
-  descent: number;
-  lineGap: number;
-}
-
-interface NamedCase {
-  id: string;
-  title: string;
-}
-
-export interface FontCase extends NamedCase {
-  kind: "font";
-  engine: "icon" | "subset" | "convert";
-  /** The option passed to `extract()`, for display. */
-  option: string;
-  /** The source font as TTF or OTF, so the browser can render the expected glyphs. */
-  reference: string;
-  outputs: Partial<Record<OutputFormat, string>>;
-  samples: Sample[];
-  /** Glyphs of the SVG font: single characters or ligature texts. */
-  svgSamples: Sample[];
-  metrics?: Metrics;
-  compareMetrics?: boolean;
-}
-
-export type CallResult = { value: unknown } | { error: string };
-
-/** A call of the `fontext/browser` entry and what it returns in Node. */
-export interface BrowserCall {
-  label: string;
-  input: string;
-  call:
-    | { name: "findMetaByLigatures"; ligatures: string[] }
-    | { name: "findMetaByCodePoints"; codePoints: number[] }
-    | { name: "findLigaturesByRaws"; raws: string[] }
-    | { name: "findMissingCodePoints"; text: string }
-    | { name: "createFont" };
-  expected: CallResult;
-}
-
-export interface MergeCase extends NamedCase {
-  kind: "merge";
-  fonts: Record<string, string>;
-  samples: { text: string; expected: string | number; fonts?: string[] }[];
-}
-
-export type BrowserCase =
-  | FontCase
-  | MergeCase
-  | (NamedCase & { kind: "split" })
-  | (NamedCase & { kind: "browser"; calls: BrowserCall[] });
-
-export interface Manifest {
-  revision: string | null;
-  cases: BrowserCase[];
-}
+const kerningFonts = [
+  "source",
+  "merged",
+  "subset",
+  "sourceNoKern",
+  "mergedNoGPOS",
+  "mergedNoKern",
+  "mergedNoBoth",
+  "subsetNoGPOS",
+];
+const directions = ["inherit", "ltr", "rtl"] as const;
+const modes = ["normal", "none", "auto"] as const;
+export const kerningTexts = ["AV", "VA", "A\u0301V", "בא", "אב", "دا", "اد"];
+export const kerningRows = [1000, 40, 16].flatMap((size) =>
+  directions.flatMap((direction) =>
+    modes.flatMap((kerning) =>
+      kerningFonts.map((font) => ({
+        name: `${font} ${size}px ${direction} ${kerning}`,
+        font,
+        size,
+        direction,
+        kerning,
+      })),
+    ),
+  ),
+);
 
 /** One selection rule for generation, both runners and the manual page. */
 export function selectCases(cases: BrowserCase[], requested: string[] = []): BrowserCase[] {
@@ -94,6 +47,15 @@ export function selectCases(cases: BrowserCase[], requested: string[] = []): Bro
     throw new Error("Empty case list, invalid or duplicate case ID");
   }
   for (const item of cases) {
+    if (item.kind === "kerning") {
+      const paths = kerningFonts.map((label) => item.fonts?.[label]);
+      if (
+        paths.some((path) => typeof path !== "string" || !path) ||
+        new Set(paths).size !== paths.length
+      ) {
+        throw new Error(`Missing or duplicate fonts for kerning case ${item.id}`);
+      }
+    }
     if (
       item.kind === "merge" &&
       item.samples?.some((s) => (s.fonts ?? Object.keys(item.fonts)).length === 0)
@@ -101,7 +63,7 @@ export function selectCases(cases: BrowserCase[], requested: string[] = []): Bro
       throw new Error(`No target fonts for merge case ${item.id}`);
     }
     // Successful font/module loads alone must never count as a run.
-    if (item.kind !== "split") {
+    if (item.kind !== "split" && item.kind !== "kerning") {
       const checks = item.kind === "browser" ? item.calls : item.samples;
       if (!Array.isArray(checks) || checks.length === 0) {
         throw new Error(`No checks defined for case ${item.id}`);
@@ -112,38 +74,6 @@ export function selectCases(cases: BrowserCase[], requested: string[] = []): Bro
     throw new Error("Unknown or duplicate case ID. Check generated/manifest.json");
   }
   return requested.length === 0 ? cases : cases.filter(({ id }) => requested.includes(id));
-}
-
-export interface Measurement {
-  expect: Sample["expect"];
-  size: number;
-  topShift: number;
-  widthDelta: number;
-  boxShift: number;
-  mismatch: number;
-  covered: number;
-  matches: boolean;
-}
-
-/** One check of a case in one browser; `detail` explains a failure. */
-export interface CheckResult {
-  name: string;
-  passed: boolean;
-  detail: string;
-  measurement?: Measurement;
-}
-
-export interface CaseResult {
-  id: string;
-  checks: CheckResult[];
-}
-
-/** What the page exposes as `window.fontextE2E` once every requested case has run. */
-export interface PageResults {
-  done: boolean;
-  selected: string[];
-  revision: string | null;
-  cases: CaseResult[];
 }
 
 export const ranges = ["1", "\u0301", "A", "Ω", "Д"].map((text, index) => ({
@@ -189,6 +119,11 @@ export function complete(item: BrowserCase, checks: CheckResult[]): boolean {
   }
   if (item.kind === "merge") {
     return names(mergeSamples(item).map((sample) => sample.name));
+  }
+  if (item.kind === "kerning") {
+    return (
+      names(kerningRows.map((row) => row.name)) && checks.every((check) => Boolean(check.kerning))
+    );
   }
   const expected: string[] = [];
   const shapes = new Map<number, Sample>();
@@ -279,8 +214,29 @@ const safe = (text: string): string =>
     : text;
 
 /** Keep the report independent of DOM nodes, driver metadata and local file names in errors. */
-export function reportCheck({ name, passed, detail, measurement }: CheckResult): CheckResult {
+export function reportCheck({
+  name,
+  passed,
+  detail,
+  measurement,
+  kerning,
+}: CheckResult): CheckResult {
   const result: CheckResult = { name: safe(name), passed, detail: safe(detail) };
+  if (kerning) {
+    const { observedDirection, observedKerning, widths } = kerning;
+    if (
+      (observedDirection !== null && !directions.includes(observedDirection)) ||
+      (observedKerning !== null && !modes.includes(observedKerning)) ||
+      !kerningTexts.every((text) => Number.isFinite(widths?.[text]) && widths[text] > 0)
+    ) {
+      throw new Error("Page returned an invalid kerning measurement");
+    }
+    result.kerning = {
+      observedDirection,
+      observedKerning,
+      widths: Object.fromEntries(kerningTexts.map((text) => [text, widths[text]])),
+    };
+  }
   if (measurement) {
     const { expect, size, topShift, widthDelta, boxShift, mismatch, covered, matches } =
       measurement;
