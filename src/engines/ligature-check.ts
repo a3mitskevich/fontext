@@ -66,7 +66,15 @@ export async function assertLigaturesKept(
     }
     // HarfBuzz can hide a selector and leave just the base when GSUB is gone.
     const original = sourceGlyph(source, output, text, glyph);
-    return original !== undefined && original !== id;
+    if (original !== undefined) {
+      return original !== id;
+    }
+    // Both an intermediate and the final ligature can be unencoded.
+    // Compare outlines and advances independently of glyph numbering.
+    return (
+      source.advanceWidth(id) !== output.advanceWidth(glyph) ||
+      source.svgPath(id) !== output.svgPath(glyph)
+    );
   });
   if (lost.length === 0) {
     return;
