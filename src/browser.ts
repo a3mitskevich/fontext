@@ -7,7 +7,7 @@
  */
 
 import { toSfnt } from "./font/container";
-import { openFont, type Font } from "./font/font";
+import { openFont, openNominalFont, type Font } from "./font/font";
 import { assertMissingCodePointsOptions, missingCodePoints, resolveLigatures } from "./core";
 import type { MissingCodePointsOptions } from "./types";
 
@@ -43,7 +43,9 @@ export async function findMissingCodePoints(
     throw new TypeError("text must be a string");
   }
   assertMissingCodePointsOptions(options);
-  return missingCodePoints(await createFont(data), text, options.ignoreControls);
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  const font = await openNominalFont(await toSfnt(bytes, rejectWoff2));
+  return missingCodePoints(font, text, options.ignoreControls);
 }
 
 export async function findLigaturesByRaws(

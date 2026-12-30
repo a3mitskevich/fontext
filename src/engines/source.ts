@@ -1,6 +1,6 @@
 import type { Axes, TableSizes } from "../types";
 import { toSfnt } from "../font/container";
-import { openFont, type OpenedFont, type VariationAxis } from "../font/font";
+import { openFont, openNominalFont, type OpenedFont, type VariationAxis } from "../font/font";
 import { prepareSource } from "../font/prepare";
 import { toBuffer } from "../input";
 import { decodeWoff2 } from "../woff2";
@@ -42,7 +42,11 @@ export async function loadSource(
   data: Buffer | OpenedInput,
   axes: Axes | undefined,
 ): Promise<SourceFont> {
-  const { input, sfnt, font } = Buffer.isBuffer(data) ? await readInput(data) : data;
+  const {
+    input,
+    sfnt,
+    font = await openNominalFont(sfnt),
+  } = Buffer.isBuffer(data) ? { input: data, sfnt: await toSfnt(data, decodeWoff2) } : data;
   const { axes: inputAxes } = font;
   const inputTables = tableSizes(sfnt);
   const source = prepareSource(sfnt, font, inputTables);

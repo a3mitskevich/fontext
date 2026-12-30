@@ -1,6 +1,6 @@
 import { decodeWoff2 } from "./woff2";
 import { toSfnt } from "./font/container";
-import { openFont, type OpenedFont } from "./font/font";
+import { openFont, openNominalFont, type OpenedFont } from "./font/font";
 import { assertMissingCodePointsOptions, missingCodePoints } from "./core";
 import { toBuffer } from "./input";
 import type { FontInput, MissingCodePointsOptions } from "./types";
@@ -31,5 +31,6 @@ export async function findMissingCodePoints(
     throw new TypeError("text must be a string");
   }
   assertMissingCodePointsOptions(options);
-  return missingCodePoints(await createFont(toBuffer(data)), text, options.ignoreControls);
+  const font = await openNominalFont(await toSfnt(toBuffer(data), decodeWoff2));
+  return missingCodePoints(font, text, options.ignoreControls);
 }

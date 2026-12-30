@@ -1,9 +1,10 @@
 import type * as HarfBuzzModule from "harfbuzzjs";
-import { cmapFormats, reverseCmap } from "./cmap";
+import { readCmap } from "./cmap";
 import { compositionSteps } from "./composition";
 import { readLigatures, type LigatureRecord } from "./gsub";
 import { singleVisibleGlyph, unusedSelectors } from "./selectors";
 import { toSvgPath } from "./outline";
+import { nominalSfnt } from "./sfnt";
 import { copyTable, modifiedTime, nonEmptyTable, verticalAdvance } from "./tables";
 
 export type { LigatureRecord } from "./gsub";
@@ -70,7 +71,6 @@ export interface OpenedFont extends Font {
 }
 
 type HarfBuzz = typeof HarfBuzzModule;
-type Face = InstanceType<HarfBuzz["Face"]>;
 type HbFont = InstanceType<HarfBuzz["Font"]>;
 type HbBuffer = InstanceType<HarfBuzz["Buffer"]>;
 type HbFeature = InstanceType<HarfBuzz["Feature"]>;
@@ -156,37 +156,6 @@ function traceLayout(hb: HarfBuzz, font: HbFont, text: string, target: TraceTarg
   return result.length === 1 && result[0].codepoint !== 0;
 }
 
-/** A detached lookup only needs the map once it has been built. */
-function aliasLookup(build: () => Map<number, string[]>, eager: boolean): Font["stringsForGlyph"] {
-  let reverse = eager ? build() : build;
-  return (glyph) => {
-    if (typeof reverse === "function") {
-      reverse = reverse();
-    }
-    return reverse.get(glyph) ?? [];
-  };
-}
-
-/** HarfBuzz truncates format 13 ranges as if each code point advanced the glyph ID.
- * Query the selected nominal encoding directly, bounded by the Unicode repertoire.
- */
-function collectCodePoints(
-  face: Face,
-  font: HbFont,
-  range: ReturnType<typeof cmapFormats>["manyToOne"],
-): number[] {
-  if (!range) {
-    return [...face.collectUnicodes()];
-  }
-  const points = new Set(face.collectUnicodes());
-  for (let cp = range.start; cp <= range.end; cp++) {
-    if (font.nominalGlyph(cp)) {
-      points.add(cp);
-    }
-  }
-  return [...points].toSorted((a, b) => a - b);
-}
-
 /** Text of each cluster: from its start index to the start of the next cluster in text order. */
 function clusterTexts(text: string, clusters: readonly number[]): Map<number, string> {
   const starts = [...new Set(clusters)].toSorted((a, b) => a - b);
@@ -207,32 +176,65 @@ function parseFeatures(hb: HarfBuzz, features: readonly string[]): HbFeature[] {
 }
 
 /**
- * Opens an uncompressed sfnt font. HarfBuzz is imported on first use: it instantiates its
- * WebAssembly module with top-level await, which a static import would pass on to this package
- * and break `require()` of it.
+ * HarfBuzz releases WASM copies through FinalizationRegistry. A chain of resolved promises
+ * can starve those callbacks. Count uncompressed bytes across callers and periodically
+ * let already-scheduled finalizers run. This does not impose a hard memory cap.
  */
-export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
+const YIELD_BYTES = 8 * 1024 * 1024;
+let bytesOpened = 0;
+
+export type NominalFont = Pick<Font, "axes" | "codePoints" | "glyphForCodePoint">;
+
+/** Read the mapping and axes without keeping a snapshot for shaping or drawing. */
+export const openNominalFont = (sfnt: Uint8Array): Promise<NominalFont> => readFont(sfnt, true);
+
+export const openFont = (sfnt: Uint8Array): Promise<OpenedFont> => readFont(sfnt, false);
+
+/** A static import would propagate HarfBuzz's top-level await and break require(). */
+async function readFont(sfnt: Uint8Array, nominalOnly: boolean): Promise<OpenedFont> {
   const hb: HarfBuzz = await import("harfbuzzjs");
-  const face = new hb.Face(new hb.Blob(sfnt), 0);
+  const source = nominalSfnt(sfnt);
+  const result = createFont(hb, sfnt, source, nominalOnly);
+  bytesOpened += nominalOnly ? source.byteLength : sfnt.byteLength;
+  if (bytesOpened >= YIELD_BYTES) {
+    bytesOpened = 0;
+    const schedule = typeof setImmediate === "function" ? setImmediate : setTimeout;
+    await new Promise<void>((resolve) => {
+      schedule(resolve);
+    });
+  }
+  return result;
+}
+
+/** Snapshot mutable inputs before returning. Release the copy after first layout or drawing. */
+function lazyFont(hb: HarfBuzz, sfnt: Uint8Array) {
+  let data: Uint8Array | HbFont = new Uint8Array(sfnt);
+  return () => {
+    if (data instanceof Uint8Array) {
+      data = new hb.Font(new hb.Face(new hb.Blob(data), 0));
+    }
+    return data;
+  };
+}
+
+function createFont(
+  hb: HarfBuzz,
+  sfnt: Uint8Array,
+  source: Uint8Array,
+  nominalOnly: boolean,
+): OpenedFont {
+  const face = new hb.Face(new hb.Blob(source), 0);
   const head = nonEmptyTable(sfnt, "head");
   if (!head) {
     throw new Error("Malformed font: it has no head table");
   }
   const font = new hb.Font(face);
-  const glyphForCodePoint = (codePoint: number) => font.nominalGlyph(codePoint);
-  const cmap = nonEmptyTable(sfnt, "cmap");
-  const formats = cmap && cmapFormats(cmap);
-  const range = formats?.manyToOne;
-  // Face.collectUnicodes allocates a WASM array that harfbuzzjs 1.6.2 and 1.6.4 never free.
-  // A nominal glyph lookup needs no enumeration. Capture only the numeric range.
-  let points: number[] | undefined;
-  const codePoints = () => (points ??= collectCodePoints(face, font, range));
-  // HarfBuzz can return out-of-range values for a malformed format 10 cmap. Keep the
-  // String.fromCodePoint error at open time in that case. The code points are sorted.
-  const validate = Boolean(formats?.hasFormat10) && (codePoints().at(-1) ?? 0) > 0x10_ff_ff;
-  const stringsForGlyph = aliasLookup(() => reverseCmap(codePoints(), glyphForCodePoint), validate);
+  const full = nominalOnly || source === sfnt ? () => font : lazyFont(hb, sfnt);
+  const { codePoints, glyphForCodePoint, stringsForGlyph } = readCmap(font, source);
   const advanceHeight = verticalAdvance(sfnt);
-  let ligatures: Uint8Array | LigatureRecord[] | undefined = copyTable(sfnt, "GSUB");
+  let ligatures: Uint8Array | LigatureRecord[] | undefined = nominalOnly
+    ? undefined
+    : copyTable(sfnt, "GSUB");
 
   return {
     get codePoints() {
@@ -255,7 +257,7 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
       const buffer = new hb.Buffer();
       buffer.addText(text);
       buffer.guessSegmentProperties();
-      hb.shape(font, buffer, parseFeatures(hb, features));
+      hb.shape(full(), buffer, parseFeatures(hb, features));
       const infos = buffer.getGlyphInfos();
       const texts = clusterTexts(
         text,
@@ -268,17 +270,17 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
     },
     layoutGlyphs(text) {
       const glyphs = new Set<number>();
-      traceLayout(hb, font, text, { type: hb.BufferContentType.GLYPHS, values: glyphs });
+      traceLayout(hb, full(), text, { type: hb.BufferContentType.GLYPHS, values: glyphs });
       return [...glyphs].toSorted((a, b) => a - b);
     },
     singleVisibleGlyph: (text, features = []) =>
-      singleVisibleGlyph(hb, font, text, parseFeatures(hb, features)),
-    unusedSelectors: (text) => unusedSelectors(hb, font, text),
+      singleVisibleGlyph(hb, full(), text, parseFeatures(hb, features)),
+    unusedSelectors: (text) => unusedSelectors(hb, full(), text),
     traceLigature(text) {
       const inputs = new Set<number>();
       const normalized: number[] = [];
       const type = hb.BufferContentType.UNICODE;
-      const formed = traceLayout(hb, font, text, { type, values: inputs, normalized });
+      const formed = traceLayout(hb, full(), text, { type, values: inputs, normalized });
       return { formed, inputs, normalized };
     },
     ligatures() {
@@ -288,9 +290,9 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
       }
       return ligatures;
     },
-    gsubFeatures: () => [...new Set(face.getTableFeatureTags("GSUB"))],
-    svgPath: (glyph) => toSvgPath(font.glyphToJson(glyph)),
-    advanceWidth: (glyph) => font.glyphHAdvance(glyph),
+    gsubFeatures: () => [...new Set(full().face.getTableFeatureTags("GSUB"))],
+    svgPath: (glyph) => toSvgPath(full().glyphToJson(glyph)),
+    advanceWidth: (glyph) => full().glyphHAdvance(glyph),
     advanceHeight,
   };
 }

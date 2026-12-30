@@ -1,8 +1,13 @@
 import type { ExtractedResult, FontWarning, SubsetOption } from "../types";
 import type { Optimization } from "../optimization";
-import { createFont, findMetaByCodePoints, parseUnicodeRanges } from "../glyphs";
+import {
+  createFont,
+  findMetaByCodePoints,
+  findMissingCodePoints,
+  parseUnicodeRanges,
+} from "../glyphs";
 import type { OpenedFont } from "../font/font";
-import { isVariationSelector, missingCodePoints } from "../core";
+import { isVariationSelector } from "../core";
 import { singleGlyph } from "./ligature-check";
 import { missingCharactersWarning } from "./missing-characters";
 import { unpinnedAxesWarning } from "./instance";
@@ -155,8 +160,7 @@ async function missingCharacters(
   if (!characters) {
     return undefined;
   }
-  const font = await createFont(source.content);
-  const missing = missingCodePoints(font, characters, ignoreControls);
+  const missing = await findMissingCodePoints(source.content, characters, { ignoreControls });
   return missingCharactersWarning(missing.filter((cp) => !source.excluded?.(cp)));
 }
 
@@ -175,13 +179,12 @@ async function prepareSubset(content: Buffer, option: SubsetOption, optimization
   }
 
   const { axes } = option;
-  const opened = await readInput(content);
-  const primary = await loadSource(opened, axes);
+  const opened = option.donor || option.coverage ? await readInput(content) : undefined;
+  const primary = await loadSource(opened ?? content, axes);
   const selection: SubsetSelection = { codePoints: [...points], ligatures };
-  const source: SubsetSource =
-    option.donor || option.coverage
-      ? await addDonor(primary, opened.font, withLigatures(points, ligatures), option, optimization)
-      : primary;
+  const source: SubsetSource = opened
+    ? await addDonor(primary, opened.font, withLigatures(points, ligatures), option, optimization)
+    : primary;
   return { source, selection };
 }
 
