@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { caseResult, selectCases } from "../e2e/manifest.ts";
+import { caseResult, ranges, selectCases } from "../e2e/manifest.ts";
 import { runSession, safariCases } from "../e2e/safari.mjs";
 
 // Exercise the actual Playwright registrations without building fonts, a server or a Mac.
@@ -11,7 +11,7 @@ const { cases, register } = vi.hoisted(() => ({
     samples: [{ text: "AV", expect: "match" }],
     outputs: { ttf: "font.ttf" },
     fonts: { source: "source.ttf" },
-    calls: [{ name: "createFont" }],
+    calls: [{ label: "createFont" }],
   })),
   register: vi.fn(),
 }));
@@ -19,7 +19,7 @@ vi.mock(import("@playwright/test"), () => ({ test: register }));
 vi.mock(import("node:fs"), () => ({ readFileSync: () => JSON.stringify({ cases }) }));
 
 const check = {
-  name: "ttf shape",
+  name: 'ttf shape "AV"',
   passed: true,
   detail: "matches",
   measurement: {
@@ -34,11 +34,28 @@ const check = {
   },
 };
 const input = { id: "x", kind: "split" };
+const pass = (name) => ({ name, passed: true, detail: "" });
+function checksFor(id) {
+  switch (cases.find((item) => item.id === id)?.kind) {
+    case "browser": {
+      return [pass("fontext/browser loads"), pass("browser entry createFont")];
+    }
+    case "merge": {
+      return [pass('source advance "AV"')];
+    }
+    case "font": {
+      return [pass("ttf loads"), check, pass('ttf advance "AV"')];
+    }
+    default: {
+      return ranges.map((range) => pass(range.name));
+    }
+  }
+}
 const page = (id) => ({
   done: true,
   revision: "head",
   selected: [id],
-  cases: [{ id, checks: [check] }],
+  cases: [{ id, checks: checksFor(id) }],
 });
 const session = {
   sessionId: "private",
@@ -54,11 +71,7 @@ function sessionRequest() {
     if (path.endsWith("/url")) {
       active = new URL(body.url).searchParams.get("case");
     }
-    const result = page(active);
-    if (cases.find((item) => item.id === active)?.kind === "browser") {
-      result.cases[0].checks.push({ name: "module loads", passed: true, detail: "" });
-    }
-    return path.endsWith("/sync") ? result : null;
+    return path.endsWith("/sync") ? page(active) : null;
   });
 }
 
@@ -122,7 +135,34 @@ describe("shared browser checks", () => {
     const response = page("x");
     response.cases[0].checks = [{ name: "ttf loads", passed: true, detail: "" }];
     expect(() => caseResult(response, item, "head")).toThrow(/incomplete/u);
-    expect(() => caseResult(page("x"), item, "head")).toThrow(/incomplete/u);
+    response.cases[0].checks = checksFor("case-0");
+    expect(() => caseResult(response, item, "head")).toThrow(/incomplete/u);
+  });
+
+  it.each([
+    [cases[1], [pass("Load U+31")]],
+    [cases[2], [pass("fontext/browser loads"), pass("fontext/browser loads")]],
+    [cases[3], [pass("merged loads")]],
+    [cases[0], [pass("ttf loads"), check, pass('ttf advance "VA"')]],
+  ])("rejects missing or substituted assertions for $kind %#", (item, checks) => {
+    const response = page(item.id);
+    response.cases[0].checks = checks;
+    expect(() => caseResult(response, item, "head")).toThrow(/incomplete/u);
+  });
+
+  it("accepts a measured space advance with explicitly blank shapes in both formats", () => {
+    const item = {
+      ...cases[0],
+      samples: [{ text: " ", expect: "match" }],
+      outputs: { ttf: "font.ttf", woff2: "font.woff2" },
+    };
+    const response = page(item.id);
+    response.cases[0].checks = ["ttf", "woff2"].flatMap((label) => [
+      pass(`${label} loads`),
+      { ...pass(`${label} shape " "`), detail: "blank space" },
+      pass(`${label} advance " "`),
+    ]);
+    expect(caseResult(response, item, "head")).toEqual(response.cases[0]);
   });
 
   it("keeps local failure details out of the report", () => {

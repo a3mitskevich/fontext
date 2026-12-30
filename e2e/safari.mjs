@@ -179,12 +179,23 @@ export async function runSafari(run) {
       : "Cannot start the local preview";
     throw error;
   } finally {
-    if (driver?.kill()) {
-      // A hung driver must not keep Node alive after a timeout.
-      setTimeout(() => driver.kill("SIGKILL"), 2000).unref();
+    try {
+      if (driver?.kill()) {
+        // Keep the signal handlers installed until the owned child has actually exited.
+        const force = setTimeout(() => {
+          report.error ??= "safaridriver did not exit after session cleanup";
+          driver.kill("SIGKILL");
+        }, 2000);
+        try {
+          await once(driver, "close");
+        } finally {
+          clearTimeout(force);
+        }
+      }
+    } finally {
+      await server.terminate();
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", interrupt);
     }
-    await server.terminate();
-    process.off("SIGINT", interrupt);
-    process.off("SIGTERM", interrupt);
   }
 }
