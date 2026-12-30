@@ -137,14 +137,18 @@ export function assertMissingCodePointsOptions(options: unknown): void {
  * characters such as a line feed count like any other, a font rarely maps them, unless
  * `ignoreControls` leaves them out together with default ignorable ones such as ZWJ.
  */
-export function missingCodePoints(font: Font, text: string, ignoreControls = false): number[] {
+export function missingCodePoints(
+  font: Pick<Font, "glyphForCodePoint">,
+  text: string,
+  ignoreControls = false,
+): number[] {
   const codePoints = new Set([...text].map((char) => char.codePointAt(0) ?? 0));
   return missingFromSelection(font, codePoints, ignoreControls);
 }
 
 /** Apply the same control and default-ignorable policy to text and explicit code points. */
 export function missingFromSelection(
-  font: Font,
+  font: Pick<Font, "glyphForCodePoint">,
   codePoints: ReadonlySet<number>,
   ignoreControls = false,
 ): number[] {

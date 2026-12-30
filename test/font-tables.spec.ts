@@ -1,9 +1,9 @@
-import { Face } from "harfbuzzjs";
+import { Blob, Face } from "harfbuzzjs";
 import { describe, expect, it, vi } from "vitest";
 import { createFont, findMissingCodePoints } from "../src/browser";
-import { requiredSfntTable, withTable } from "../src/font/sfnt";
+import { nominalSfnt, requiredSfntTable, sfntTable, withTable } from "../src/font/sfnt";
 import { withTruncatedTable } from "./font-containers";
-import { cffFont, importFontext, scriptsFont } from "./setup";
+import { cffFont, importFontext, scriptsFont, ttfOriginalFont } from "./setup";
 
 describe("font table access", () => {
   it("checks coverage and reads ligatures and metrics without retaining HarfBuzz table blobs", async () => {
@@ -21,7 +21,7 @@ describe("font table access", () => {
     }
   });
 
-  it("only enumerates the cmap once when the list or glyph aliases are requested", async () => {
+  it("enumerates dense format 4 and 12 ranges without allocating a HarfBuzz set result", async () => {
     const node = await importFontext();
     const collect = vi.spyOn(Face.prototype, "collectUnicodes");
     try {
@@ -35,9 +35,78 @@ describe("font table access", () => {
       const other = await createFont(scriptsFont);
       expect(other.codePoints).toContain(65);
       expect(other.stringsForGlyph(6)).toEqual(["A"]);
+      const icons = await createFont(ttfOriginalFont);
+      expect(icons.codePoints.at(-1)).toBe(0x10_ff_fd);
+      expect(collect).not.toHaveBeenCalled();
+    } finally {
+      collect.mockRestore();
+    }
+  });
+
+  it("uses the HarfBuzz set once per font for sparse or out-of-range mappings", async () => {
+    // A, B and C have explicit glyphs 6, 0 and 7. A failed dense walk must discard its prefix.
+    const cmap = Buffer.from(
+      "00000001000300010000000c00040026000000040004000100000043ffff00000041ffff0000000100040000000600000007",
+      "hex",
+    );
+    const input = withTable(scriptsFont, "cmap", cmap);
+    const collect = vi.spyOn(Face.prototype, "collectUnicodes");
+    try {
+      const font = await createFont(input);
+      expect(collect).not.toHaveBeenCalled();
+      expect(font.stringsForGlyph(7)).toEqual(["C"]);
+      expect(font.codePoints).toEqual([65, 67]);
+      // Format 12 advances past the last glyph. The HarfBuzz set stops before nominal lookup.
+      const full = Buffer.from(
+        "000000010003000a0000000c000c00000000001c0000000000000001000000410000004400000012",
+        "hex",
+      );
+      const other = await createFont(withTable(scriptsFont, "cmap", full));
+      expect(other.codePoints).toEqual([65, 66, 67]);
+      expect(other.glyphForCodePoint(68)).toBe(21);
       expect(collect).toHaveBeenCalledTimes(2);
     } finally {
       collect.mockRestore();
+    }
+  });
+
+  it("leaves conflicting Unicode records to HarfBuzz", async () => {
+    const bmp = requiredSfntTable(scriptsFont, "cmap").subarray(12);
+    const directory = Buffer.from("0000000200000003000000140003000100000000", "hex");
+    directory.writeUInt32BE(directory.length + bmp.length, 16);
+    const alternate = Buffer.from(bmp);
+    // Drop the first character in the Windows encoding.
+    alternate.writeUInt16BE(0xff_e0, 16 + 4 * (alternate.readUInt16BE(6) / 2));
+    const input = withTable(scriptsFont, "cmap", Buffer.concat([directory, bmp, alternate]));
+    const expected = [...new Face(new Blob(input), 0).collectUnicodes()];
+    const font = await createFont(input);
+    expect(font.codePoints).toEqual(expected);
+    expect(font.codePoints).not.toContain(32);
+  });
+
+  it("keeps the original cmap and omits outlines and layout for nominal lookup", () => {
+    const compact = nominalSfnt(ttfOriginalFont);
+    expect(sfntTable(compact, "cmap")).toEqual(
+      new Uint8Array(requiredSfntTable(ttfOriginalFont, "cmap")),
+    );
+    expect(sfntTable(compact, "glyf")).toBeUndefined();
+    expect(sfntTable(compact, "GSUB")).toBeUndefined();
+    expect(compact.length).toBeLessThan(ttfOriginalFont.length / 4);
+  });
+
+  it("allows a pending task to run during sequential opens", async () => {
+    await createFont(ttfOriginalFont);
+    let ran = false;
+    const task = setImmediate(() => {
+      ran = true;
+    });
+    try {
+      for (let i = 0; i < 32; i++) {
+        await createFont(ttfOriginalFont);
+      }
+      expect(ran).toBe(true);
+    } finally {
+      clearImmediate(task);
     }
   });
 
@@ -50,7 +119,11 @@ describe("font table access", () => {
     const font = await createFont(input);
     input.fill(0);
 
+    expect(font.stringsForGlyph(2)).toEqual(["f"]);
     expect(font.shape("fi")).toEqual([{ id: 7, text: "fi" }]);
+    expect(font.gsubFeatures()).toEqual(["calt", "liga"]);
+    expect(font.advanceWidth(7)).toBe(600);
+    expect(font.svgPath(7)).toMatch(/^M20 -20/u);
     expect(font.advanceHeight(7)).toBe(1100);
     const records = font.ligatures();
     expect(records[0]).toEqual({ glyph: 7, components: [2, 3] });

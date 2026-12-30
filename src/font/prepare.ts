@@ -1,7 +1,7 @@
 import { toBuffer } from "../input";
 import type { TableSizes } from "../types";
 import { cmapFormats } from "./cmap";
-import type { Font } from "./font";
+import type { NominalFont } from "./font";
 import { emptyTruncatedTables, omitTruncatedMetadata, sfntTable, withTable } from "./sfnt";
 import { glyphCount } from "./tables";
 import { fullCmap, fullEncoding } from "./write-cmap";
@@ -9,7 +9,7 @@ import { fullCmap, fullEncoding } from "./write-cmap";
 /** HarfBuzz subsetting can drop the entire nominal map for an unsupported encoding record.
  * Preserve the original glyph IDs and format 14 before any axis or glyph selection.
  */
-export function prepareSubsetCmap(sfnt: Uint8Array, font: Font): Uint8Array {
+export function prepareSubsetCmap(sfnt: Uint8Array, font: NominalFont): Uint8Array {
   const data = sfntTable(sfnt, "cmap");
   if (!data) {
     return sfnt;
@@ -105,7 +105,7 @@ function upgradeLegacyStat(sfnt: Uint8Array): Buffer | undefined {
  * Read optional tables only after dropping unreadable records. Keep the original
  * directory sizes for reporting and leave a broken kern visible to the warning path.
  */
-export function prepareSource(sfnt: Uint8Array, font: Font, sizes: TableSizes): Uint8Array {
+export function prepareSource(sfnt: Uint8Array, font: NominalFont, sizes: TableSizes): Uint8Array {
   const mapped = prepareSubsetCmap(omitTruncatedMetadata(sfnt), font);
   const post = sizes.post === POST_HEADER ? expandPostNames(mapped) : undefined;
   const os2 =

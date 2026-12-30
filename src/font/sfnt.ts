@@ -52,6 +52,35 @@ export function readSfnt(sfnt: Uint8Array): { flavor: number; tables: SfntTable[
   return { flavor: reader.uint32(0), tables };
 }
 
+/** Keep encoding records, OS/2 for symbol fonts, units, glyph count and variation axes. */
+const NOMINAL_TABLES = new Set(
+  ["OS/2", "cmap", "head", "maxp", "fvar"].map((tag) => tagNumber(tag)),
+);
+
+/** Leave unusual directories to HarfBuzz. Never expand overlapping records into a larger font. */
+export function nominalSfnt(sfnt: Uint8Array): Uint8Array {
+  const reader = createReader(sfnt, "font");
+  const tables: SfntTable[] = [];
+  let previous = -1;
+  let size = SFNT_HEADER_SIZE;
+  for (const record of tableRecords(reader)) {
+    const tag = reader.uint32(record);
+    if (tag <= previous) {
+      return sfnt;
+    }
+    previous = tag;
+    if (NOMINAL_TABLES.has(tag)) {
+      const length = reader.uint32(record + 12);
+      size += SFNT_TABLE_RECORD_SIZE + padded(length);
+      if (size >= reader.length || reader.uint32(record + 8) + length > reader.length) {
+        return sfnt;
+      }
+      tables.push({ tag, checksum: reader.uint32(record + 4), data: recordData(reader, record) });
+    }
+  }
+  return packSfnt(reader.uint32(0), tables);
+}
+
 /**
  * The tag and the length its record declares of every table, in directory order. The data is not
  * read, so a record past the end of the font, which HarfBuzz tolerates, is listed as it is.
