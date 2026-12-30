@@ -1,20 +1,78 @@
 import type { ExtractedResult, FontWarning, SubsetOption } from "../types";
 import type { Optimization } from "../optimization";
 import { createFont, findMetaByCodePoints, parseUnicodeRanges } from "../glyphs";
-import { isVariationSelector, missingCodePoints } from "../core";
+import type { OpenedFont } from "../font/font";
+import { formsLigature, isVariationSelector, missingCodePoints } from "../core";
 import { missingCharactersWarning } from "./missing-characters";
 import { unpinnedAxesWarning } from "./instance";
-import { addDonor, checkSelection, type SubsetSource } from "./donor";
+import { addDonor, type SubsetSource } from "./donor";
 import { buildReport } from "./report";
 import { encodeFromTtf, type SubsetSelection, subsetToTtf } from "./shared";
-import { loadSource, type SourceFont } from "./source";
+import { loadSource } from "./source";
 import { type BuiltFont, buildChunks, type ChunkPlan, planChunks } from "./split";
 
 /** Code points of the characters and unicode ranges; ligatures are kept apart from them. */
-function collectCodePoints(option: SubsetOption): number[] {
-  const characters = [...(option.characters ?? "")].map((char) => char.codePointAt(0) ?? 0);
-  const ranges = option.unicodeRanges?.length ? parseUnicodeRanges(option.unicodeRanges) : [];
-  return [...new Set([...characters, ...ranges])];
+function collectCodePoints(option: SubsetOption): Set<number> {
+  const points = new Set<number>();
+  for (const char of option.characters ?? "") {
+    points.add(Number(char.codePointAt(0)));
+  }
+  for (const range of option.unicodeRanges ?? []) {
+    for (const cp of parseUnicodeRanges([range])) {
+      points.add(cp);
+    }
+  }
+  return points;
+}
+
+function withLigatures(points: Set<number>, ligatures: readonly string[] = []) {
+  for (const text of ligatures) {
+    for (const char of text) {
+      points.add(Number(char.codePointAt(0)));
+    }
+  }
+  return points;
+}
+
+/** Check the final result too, after layout processing, the optional transform and each split. */
+function checkSelection(
+  selection: SubsetSelection,
+  { available, formed, sequences, excluded }: SubsetSource,
+  result: OpenedFont,
+  script?: string,
+): void {
+  if (!available) {
+    return;
+  }
+  const forbidden = excluded && result.codePoints.find(excluded);
+  if (forbidden !== undefined) {
+    throw new Error(`The subset added excluded U+${forbidden.toString(16).toUpperCase()}`);
+  }
+  const points =
+    script === undefined
+      ? available
+      : withLigatures(new Set(selection.codePoints), selection.ligatures);
+  for (const cp of points) {
+    if (available.has(cp) && !result.glyphForCodePoint(cp)) {
+      throw new Error(`The subset lost U+${cp.toString(16).toUpperCase()} from an input font`);
+    }
+  }
+  for (const [base, selector] of sequences ?? []) {
+    if (
+      available.has(base) &&
+      (script === undefined || (points.has(base) && points.has(selector))) &&
+      !result.variationGlyph(base, selector)
+    ) {
+      throw new Error(
+        `The subset lost the variation sequence ${JSON.stringify(String.fromCodePoint(base, selector))}`,
+      );
+    }
+  }
+  for (const text of selection.ligatures ?? []) {
+    if (formed?.has(text) && !formsLigature(result, text)) {
+      throw new Error(`The subset lost the requested ligature ${JSON.stringify(text)}`);
+    }
+  }
 }
 
 /** Subsets the source to the selection in every requested format. */
@@ -37,12 +95,16 @@ async function buildSubset(
   });
   const fonts = await encodeFromTtf(ttf, formats);
   const subsetted = await createFont(ttf);
-  checkSelection(selection, source, subsetted);
+  checkSelection(selection, source, subsetted, script);
   return {
     result: {
       ...fonts,
       meta: findMetaByCodePoints(subsetted, subsetted.codePoints),
-      report: buildReport(source, fonts, formats, { ttf, axes: subsetted.axes }),
+      report: buildReport(source, fonts, formats, {
+        ttf,
+        axes: subsetted.axes,
+        coverage: script === undefined ? source.coverage : undefined,
+      }),
       warnings,
     },
     codePoints: subsetted.codePoints,
@@ -71,14 +133,15 @@ async function planSplit(content: Buffer, selection: SubsetSelection): Promise<C
 
 /** The warning about characters the source has no glyph for; the font is read only for some. */
 async function missingCharacters(
-  source: SourceFont,
+  source: SubsetSource,
   { characters, ignoreControls }: SubsetOption,
 ): Promise<FontWarning | undefined> {
   if (!characters) {
     return undefined;
   }
   const font = await createFont(source.content);
-  return missingCharactersWarning(missingCodePoints(font, characters, ignoreControls));
+  const missing = missingCodePoints(font, characters, ignoreControls);
+  return missingCharactersWarning(missing.filter((cp) => !source.excluded?.(cp)));
 }
 
 export async function extractSubset(
@@ -89,8 +152,8 @@ export async function extractSubset(
   const { ligatures = [] } = option;
   const { formats } = optimization;
 
-  const codePoints = collectCodePoints(option);
-  if (codePoints.length === 0 && ligatures.every((ligature) => ligature.length === 0)) {
+  const points = collectCodePoints(option);
+  if (points.size === 0 && ligatures.every((ligature) => ligature.length === 0)) {
     throw new Error("No characters to subset. Provide characters, unicodeRanges, or ligatures.");
   }
 
@@ -99,8 +162,11 @@ export async function extractSubset(
   }
 
   const primary = await loadSource(content, option.axes);
-  const selection: SubsetSelection = { codePoints, ligatures };
-  const source = await addDonor(primary, selection, option, optimization);
+  const selection: SubsetSelection = { codePoints: [...points], ligatures };
+  const source: SubsetSource =
+    option.donor || option.coverage
+      ? await addDonor(primary, withLigatures(points, ligatures), option, optimization)
+      : primary;
   // Planned first, so a ligature of two scripts rejects before anything is subset
   const plans = option.split ? await planSplit(source.content, selection) : undefined;
   const built = await buildSubset(source, selection, option, optimization);

@@ -593,7 +593,7 @@ For a variation sequence declared by both fonts, the first mapping wins even whe
 selects the default glyph.
 The result can be large. Cache it by both inputs **in order** if several selections share the pair.
 
-For a single selection, pass `donor: { input, axes? }` to the subset engine. This includes only
+For a single selection, pass `donor: { input, axes?, characters? }` to the subset engine. This includes only
 missing code points and the glyphs needed to draw and shape them. The primary font's `axes` and
 the donor's `axes` are independent. This example uses a variable donor with a weight axis.
 
@@ -607,10 +607,55 @@ const { woff2, warnings } = await extract(latinTtf, {
 });
 ```
 
-- When the primary covers the request, the subset is byte-identical to one made without `donor`.
-  Only a missing code point triggers a lookup in the second font. `ignoreControls` applies to that lookup.
-- `missing-characters` reports characters absent from both fonts. Losing a requested, available
-  character during the merge or subsequent subset rejects the call. When the fonts are merged,
+Use `donor.characters` to limit which requested gaps the donor can fill. It never adds to the
+request or replaces a primary glyph. Omit it to fill every gap the donor covers, or use `""`
+to fill none. If no eligible gap remains, Fontext skips parsing the donor and produces the
+same font bytes as a subset of the primary alone.
+
+For example, suppose the primary maps `A` and the donor maps both `€` and `¥`. To keep `¥`
+only when the primary already has it, allow just `€` from the donor.
+
+```typescript
+const { report } = await extract(primaryTtf, {
+  engine: "subset",
+  fontName: "Prices",
+  characters: "A€¥",
+  donor: { input: currencyTtf, characters: "€" },
+  coverage: true,
+  formats: ["ttf"],
+});
+// report.coverage
+// { fromPrimary: [65], fromDonor: [8364], missing: [], excluded: [165] }
+// Omitting donor.characters moves 165 from excluded to fromDonor.
+```
+
+Set `coverage: true` on a Node subset, with or without a donor, to get `report.coverage`.
+The four arrays contain nominal Unicode code points in first occurrence order across
+`characters`, expanded `unicodeRanges` and the literal letters of `ligatures`. Each appears
+at most once. Leave reporting off for large ranges if you don't need the lists.
+
+| Field | Meaning before axis pinning |
+| --- | --- |
+| `fromPrimary` | Mapped by the primary, including overlaps. |
+| `fromDonor` | Missing from the primary and supplied by the donor. |
+| `missing` | Unmapped by the primary and by the donor if supplied. |
+| `excluded` | Missing from the primary and outside `donor.characters`. The donor may or may not have a glyph. |
+
+With `ignoreControls: true`, unmapped controls and default ignorables (including variation
+selectors) skip both lookup and reporting. Mapped primary characters stay. By default an
+unmapped selector can appear in `missing` or `excluded` even when its variation sequence
+works. The report describes input mappings. A ligature can form without a separate glyph
+for every letter, and internal components and normalization steps can survive without being
+requested. If you also request a normalization step and exclude it from the donor, that
+mapping stays out and a ligature that needs it may no longer form.
+
+- `missing-characters` warns only about unmapped `characters`, skipping intentional exclusions
+  and default ignorables. With `split: "scripts"`, coverage and this warning belong to the
+  unsplit result. Use each chunk's `codePoints` to inspect its actual mappings.
+- With a donor or `coverage: true`, losing a requested, available character during subsetting
+  or a `transform` rejects the call, including in a chunk. A transform also cannot introduce
+  an explicitly excluded mapping. New mappings from a transform do not change the input report.
+  When the fonts are merged,
   this check also covers requested ligatures that formed entirely in one source and
   Unicode variation sequences in `characters` or `ligatures` supported by the font
   supplying the base character.

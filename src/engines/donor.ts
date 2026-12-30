@@ -1,4 +1,4 @@
-import { formsLigature, isVariationSelector, missingFromSelection } from "../core";
+import { isVariationSelector } from "../core";
 import type { OpenedFont } from "../font/font";
 import { createFont } from "../glyphs";
 import { MalformedFontError } from "../font/reader";
@@ -6,10 +6,9 @@ import { sfntTable, withTable } from "../font/sfnt";
 import { toBuffer } from "../input";
 import { assertMergeInput, mergeWithDiagnostics } from "../merge";
 import type { Optimization } from "../optimization";
-import type { FontWarning, SubsetOption } from "../types";
+import type { CoverageReport, FontWarning, SubsetOption } from "../types";
 import { hbSubset, SubsetFlag } from "./hb-subset";
 import { kernLossWarnings } from "./kerning";
-import type { SubsetSelection } from "./shared";
 import { loadSource, type SourceFont } from "./source";
 
 type Sequence = readonly [base: number, selector: number];
@@ -17,6 +16,9 @@ type Sequence = readonly [base: number, selector: number];
 export interface SubsetSource extends SourceFont {
   /** Requested characters known to be available before merging, including ligature inputs. */
   readonly available?: ReadonlySet<number>;
+  readonly coverage?: CoverageReport;
+  /** Requested gaps outside the donor allowlist, including ones assigned to no chunk. */
+  readonly excluded?: (cp: number) => boolean;
   /** Requested ligatures formed entirely by one of the inputs before merging. */
   readonly formed?: ReadonlySet<string>;
   /** Explicit Unicode variation sequences supported by the font supplying their base. */
@@ -25,21 +27,11 @@ export interface SubsetSource extends SourceFont {
   readonly donorGpos?: boolean;
 }
 
-function requested(selection: SubsetSelection): Set<number> {
-  const points = new Set(selection.codePoints);
-  for (const text of selection.ligatures ?? []) {
-    for (const char of text) {
-      points.add(char.codePointAt(0) ?? 0);
-    }
-  }
-  return points;
-}
-
 /** A selector need not have its own nominal glyph. Check only pairs requested together. */
 function variationSequences(
   texts: readonly string[],
   primary: OpenedFont,
-  donor: OpenedFont,
+  donor?: OpenedFont,
 ): Sequence[] {
   const pairs = new Set<string>();
   for (const text of texts) {
@@ -52,45 +44,11 @@ function variationSequences(
     const base = Number(char.codePointAt(0));
     const selector = Number(variation.codePointAt(0));
     const source = primary.glyphForCodePoint(base) ? primary : donor;
-    if (source.variationGlyph(base, selector)) {
+    if (source?.variationGlyph(base, selector)) {
       sequences.push([base, selector]);
     }
   }
   return sequences;
-}
-
-/** Check the final result too, after layout processing, the optional transform and each split. */
-export function checkSelection(
-  selection: SubsetSelection,
-  { available, formed, sequences }: SubsetSource,
-  result: OpenedFont,
-): void {
-  if (!available) {
-    return;
-  }
-  const points = requested(selection);
-  for (const cp of points) {
-    if (available.has(cp) && !result.glyphForCodePoint(cp)) {
-      throw new Error(`The subset lost U+${cp.toString(16).toUpperCase()} from an input font`);
-    }
-  }
-  for (const [base, selector] of sequences ?? []) {
-    if (
-      available.has(base) &&
-      points.has(base) &&
-      points.has(selector) &&
-      !result.variationGlyph(base, selector)
-    ) {
-      throw new Error(
-        `The subset lost the variation sequence ${JSON.stringify(String.fromCodePoint(base, selector))}`,
-      );
-    }
-  }
-  for (const text of selection.ligatures ?? []) {
-    if (formed?.has(text) && !formsLigature(result, text)) {
-      throw new Error(`The subset lost the requested ligature ${JSON.stringify(text)}`);
-    }
-  }
 }
 
 /** Check ownership after normalization too. HarfBuzz can form Á without a nominal acute. */
@@ -102,6 +60,7 @@ async function formedLigatures(
   original: OpenedFont,
   inputs: Set<number>,
   primary?: OpenedFont,
+  excluded?: (cp: number) => boolean,
 ): Promise<Set<string>> {
   const result = new Set<string>();
   if (texts.length === 0) {
@@ -123,9 +82,13 @@ async function formedLigatures(
       );
     });
     const trace = font.traceLigature(text);
+    // A requested intermediate such as Á can be excluded even when A and the mark are allowed.
+    // The full donor then shapes a ligature the permitted subset cannot promise.
+    const blocked =
+      excluded && [...trace.inputs].some((cp) => excluded(cp) && !isVariationSelector(cp));
     const normalized =
       trace.formed && trace.normalized.length > 0 && trace.normalized.every(supplies);
-    if (own || normalized) {
+    if (!blocked && (own || normalized)) {
       if (trace.formed) {
         result.add(text);
       }
@@ -165,63 +128,143 @@ async function preparePrimary(content: Buffer, points: ReadonlySet<number>, drop
   return { base, warnings };
 }
 
-/**
- * Add only the donor glyphs required for the missing code points, with their layout closure.
- * The regular subset pipeline then handles optimization, warnings, chunks and the transform
- * once, with the original primary as the reference for size and axis reports.
- */
+/** Classify literal inputs before instancing. Open the donor only at the first eligible gap. */
+async function selectCoverage(
+  first: OpenedFont,
+  points: ReadonlySet<number>,
+  { donor, ignoreControls, coverage }: SubsetOption,
+) {
+  const report: CoverageReport | undefined = coverage
+    ? { fromPrimary: [], fromDonor: [], missing: [], excluded: [] }
+    : undefined;
+  const available = new Set<number>();
+  const extra = new Set<number>();
+  const allowed = donor?.characters === undefined ? undefined : new Set(donor.characters);
+  const excluded = allowed
+    ? (cp: number) => points.has(cp) && !available.has(cp) && !allowed.has(String.fromCodePoint(cp))
+    : undefined;
+  // Match findMissingCodePoints. An ignored control mapped by the primary is still kept.
+  const ignored = (cp: number) =>
+    ignoreControls && /^[\p{Cc}\p{Default_Ignorable_Code_Point}]$/u.test(String.fromCodePoint(cp));
+  const eligible = (cp: number) => !available.has(cp) && !ignored(cp) && !excluded?.(cp);
+  let second: { input: Buffer; font: OpenedFont } | undefined;
+  for (const cp of points) {
+    if (first.glyphForCodePoint(cp)) {
+      available.add(cp);
+      report?.fromPrimary.push(cp);
+    } else if (eligible(cp)) {
+      if (donor && !second) {
+        const input = toBuffer(donor.input);
+        assertMergeInput(input, "donor");
+        second = { input, font: await createFont(input) };
+      }
+      if (second?.font.glyphForCodePoint(cp)) {
+        extra.add(cp);
+        report?.fromDonor.push(cp);
+      } else {
+        report?.missing.push(cp);
+      }
+    } else if (report && !ignored(cp)) {
+      report.excluded.push(cp);
+    }
+  }
+  return { available, extra, second, eligible, excluded, coverage: report };
+}
+
+/** Plan ownership separately from the additional mappings needed internally for shaping. */
 export async function addDonor(
   primary: SourceFont,
-  selection: SubsetSelection,
-  { donor, ignoreControls, characters = "" }: SubsetOption,
-  { dropTables, layoutFeatures, glyphNames }: Optimization,
+  points: ReadonlySet<number>,
+  option: SubsetOption,
+  optimization: Optimization,
 ): Promise<SubsetSource> {
-  if (!donor) {
-    return primary;
-  }
-  // Use original coverage so instancing cannot change which input wins an overlap.
+  const { donor, characters = "", ligatures = [] } = option;
   const first = await createFont(primary.input);
-  const points = requested(selection);
-  const available = new Set([...points].filter((cp) => first.glyphForCodePoint(cp)));
-  const missing = missingFromSelection(first, points, ignoreControls);
-  if (missing.length === 0) {
-    return { ...primary, available };
+  const { available, extra, second, eligible, excluded, coverage } = await selectCoverage(
+    first,
+    points,
+    option,
+  );
+  const source = { ...primary, available, excluded, coverage };
+  // Preserve the original no-merge checks when neither new option was requested.
+  const checkLayout = coverage || excluded;
+  if (!second && !checkLayout) {
+    return source;
   }
-
-  const input = toBuffer(donor.input);
-  assertMergeInput(input, "donor");
-  const second = await loadSource(input, donor.axes);
-  if (sfntTable(second.content, "fvar")) {
-    throw new Error("Pin all donor axes with donor.axes before subsetting");
-  }
-  const font = await createFont(input);
-  const extra = new Set(missing.filter((cp) => font.glyphForCodePoint(cp)));
-  const { ligatures = [] } = selection;
   const inputs = new Set<number>();
   const formed = await formedLigatures(ligatures, available, points, primary, first, inputs);
-  const gaps = new Set(ligatures.length > 0 ? missing : []);
+  const sequences = variationSequences([characters, ...ligatures], first, second?.font);
+  if (!second) {
+    return { ...source, formed, sequences };
+  }
+  const supplement = await loadSource(second.input, donor?.axes);
+  if (sfntTable(supplement.content, "fvar")) {
+    throw new Error("Pin all donor axes with donor.axes before subsetting");
+  }
   const candidates = ligatures.filter(
-    (text) => !formed.has(text) && [...text].some((char) => gaps.has(Number(char.codePointAt(0)))),
+    (text) => !formed.has(text) && [...text].some((char) => eligible(Number(char.codePointAt(0)))),
   );
-  const added = await formedLigatures(candidates, extra, points, second, font, inputs, first);
+  const added = await formedLigatures(
+    candidates,
+    extra,
+    points,
+    supplement,
+    second.font,
+    inputs,
+    first,
+    excluded,
+  );
+  // Only requested nominal mappings are mandatory after transform.
+  // Use intermediate mappings and selectors while shaping the requested text.
+  const primaryPoints = new Set(available);
+  for (const cp of extra) {
+    available.add(cp);
+  }
   // HarfBuzz can compose letters before GSUB, even partway if the font lacks the full composition.
   // Keep the intermediate mappings until the final subset selects the actual layout glyphs.
   for (const cp of inputs) {
     if (first.glyphForCodePoint(cp)) {
-      points.add(cp);
+      primaryPoints.add(cp);
     } else {
       extra.add(cp);
     }
   }
   if (extra.size === 0) {
-    return { ...primary, available };
+    return checkLayout ? { ...source, formed, sequences } : source;
   }
+  // HarfBuzz needs both members of a variation sequence to retain its format 14 mapping.
+  const selectors: number[] = [];
+  for (const cp of points) {
+    if (isVariationSelector(cp)) {
+      selectors.push(cp);
+      primaryPoints.add(cp);
+    }
+  }
+  return mergeSelection(
+    { ...source, formed: new Set([...formed, ...added]), sequences },
+    { primaryPoints, selectors, extra, supplement, font: second.font },
+    optimization,
+  );
+}
+
+/** Reduce both fonts with their layout dependencies and merge only the chosen mappings. */
+async function mergeSelection(
+  primary: SubsetSource,
+  plan: {
+    primaryPoints: ReadonlySet<number>;
+    selectors: readonly number[];
+    extra: ReadonlySet<number>;
+    supplement: SourceFont;
+    font: OpenedFont;
+  },
+  { dropTables, layoutFeatures, glyphNames }: Optimization,
+): Promise<SubsetSource> {
+  const { primaryPoints, selectors, extra, supplement, font } = plan;
   assertMergeInput(primary.input, "primary");
   // Exclude unwanted kerning before merging so it cannot change how the primary kerns.
   // Keep GSUB intact until the final pass checks the requested ligatures.
-  const supplement = await hbSubset(second.content, {
-    // HarfBuzz needs both members of a variation sequence to retain its format 14 mapping.
-    unicodes: [...extra, ...[...points].filter((cp) => isVariationSelector(cp))],
+  const reduced = await hbSubset(supplement.content, {
+    unicodes: [...extra, ...selectors],
     layoutFeatures:
       typeof layoutFeatures === "string" ? "*" : [...layoutFeatures, ...font.gsubFeatures()],
     dropTables: dropTables.includes("GPOS") ? ["MATH", "GPOS"] : ["MATH"],
@@ -231,22 +274,16 @@ export async function addDonor(
   });
   const { base, warnings } = await preparePrimary(
     primary.content,
-    points,
+    primaryPoints,
     dropTables.includes("kern"),
   );
-  const { content, kernLoss } = await mergeWithDiagnostics(base, supplement, {
+  const { content, kernLoss } = await mergeWithDiagnostics(base, reduced, {
     glyphNames,
     codePoints: extra,
   });
-  for (const cp of extra) {
-    available.add(cp);
-  }
   return {
     ...primary,
     content,
-    available,
-    formed: new Set([...formed, ...added]),
-    sequences: variationSequences([characters, ...ligatures], first, font),
     donorGpos: !Object.hasOwn(primary.inputTables, "GPOS") && Boolean(sfntTable(content, "GPOS")),
     mergeWarnings: kernLoss ? kernLossWarnings(kernLoss) : warnings,
   };

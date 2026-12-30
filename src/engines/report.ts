@@ -1,4 +1,11 @@
-import type { AxesReport, Formats, OptimizationReport, TableSizes, TablesReport } from "../types";
+import type {
+  AxesReport,
+  CoverageReport,
+  Formats,
+  OptimizationReport,
+  TableSizes,
+  TablesReport,
+} from "../types";
 import type { VariationAxis } from "../font/font";
 import { tableDirectory } from "../font/sfnt";
 import { axisValue } from "./instance";
@@ -24,6 +31,7 @@ function tablesReport(input: TableSizes, ttf: Uint8Array): TablesReport {
 export interface OutputFont {
   readonly ttf: Uint8Array;
   readonly axes: readonly VariationAxis[];
+  readonly coverage?: CoverageReport;
 }
 
 /**
@@ -72,9 +80,12 @@ export function buildReport(
     const saving = originalSize > 0 ? ((originalSize - buffer.length) / originalSize) * 100 : 0;
     return [[format, { size: buffer.length, saving: Math.round(saving * 10) / 10 }] as const];
   });
-  const report = { originalSize, formats: Object.fromEntries(entries) };
+  const report: OptimizationReport = { originalSize, formats: Object.fromEntries(entries) };
   if (!output) {
     return report;
+  }
+  if (output.coverage) {
+    report.coverage = output.coverage;
   }
   const tables = tablesReport(source.inputTables, output.ttf);
   return source.inputAxes.length > 0

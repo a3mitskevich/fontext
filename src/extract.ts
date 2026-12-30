@@ -40,6 +40,14 @@ export default async function extract(
   if ("target" in option) {
     throw new Error(TARGET_REMOVED);
   }
+  if ("coverage" in option && option.coverage !== undefined) {
+    if (engine !== "subset") {
+      throw new Error("coverage is only available in the subset engine");
+    }
+    if (typeof option.coverage !== "boolean") {
+      throw new TypeError("coverage must be a boolean");
+    }
+  }
   if ("donor" in option && option.donor !== undefined) {
     if (engine !== "subset") {
       throw new Error("donor is only available in the subset engine");
@@ -49,6 +57,9 @@ export default async function extract(
       throw new TypeError("donor must specify a font in donor.input");
     }
     toBuffer(donor.input);
+    if (donor.characters !== undefined && typeof donor.characters !== "string") {
+      throw new TypeError("donor.characters must be a string");
+    }
     assertAxesOption(donor.axes, "subset");
   }
   if ("preserveMetrics" in option && option.preserveMetrics !== undefined) {

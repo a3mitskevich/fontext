@@ -49,6 +49,9 @@ export interface AxesReport {
   variable: AxisReport[];
 }
 
+/** Nominal code points in selection order. Excluded gaps were outside donor.characters. */
+export type CoverageReport = Record<"fromPrimary" | "fromDonor" | "missing" | "excluded", number[]>;
+
 export interface OptimizationReport {
   originalSize: number;
   formats: Partial<Record<Formats, { size: number; saving: number }>>;
@@ -56,6 +59,8 @@ export interface OptimizationReport {
   tables?: TablesReport;
   /** The axes of a variable input in the output; none for a static input or only SVG. */
   axes?: AxesReport;
+  /** The whole subset selection with coverage enabled, omitted on individual chunks. */
+  coverage?: CoverageReport;
 }
 
 /**
@@ -265,12 +270,16 @@ export interface IconOption extends BaseOption {
 /** An additional font for characters missing from the primary font. */
 export interface SubsetDonor {
   input: FontInput;
+  /** Limit additions to these characters. Omit for all gaps, use "" to fill none. */
+  characters?: string;
   /** A variable donor must be pinned to a single instance before merging. */
   axes?: Axes;
 }
 
 export interface SubsetOption extends BaseOption, SourceLayoutOption, SplitOption {
   engine: "subset";
+  /** Include report.coverage for characters, unicodeRanges and literal ligature inputs. */
+  coverage?: boolean;
   /** Supply only missing code points. The primary font wins every overlap. */
   donor?: SubsetDonor;
   characters?: string;
