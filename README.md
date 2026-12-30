@@ -657,10 +657,11 @@ still form through other substitutions.
 - With a donor or `coverage: true`, losing a requested, available character during subsetting
   or a `transform` rejects the call, including in a chunk. A transform also cannot introduce
   an explicitly excluded mapping. New mappings from a transform do not change the input report.
-  When the fonts are merged,
-  this check also covers requested ligatures that formed entirely in one source and
-  Unicode variation sequences in `characters` or `ligatures` supported by the font
-  supplying the base character.
+  When the fonts are merged, this check also covers requested ligatures that formed
+  entirely in one source and Unicode variation sequences in `characters` or `ligatures`
+  supported by the font supplying the base character. If a sequence produces several
+  glyphs, a custom transform must preserve any unrequested intermediate mappings it needs.
+  Fontext does not verify each of those steps after a transform.
   A subset selected by `ligatures` can also map characters HarfBuzz uses during
   Unicode normalization before GSUB. For example, `"A\u0301"` can select `Á` even if
   the font has no separate acute accent. When `"A\u030A\u0301"` forms `Ǻ`, the subset
