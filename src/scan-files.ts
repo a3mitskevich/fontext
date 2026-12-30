@@ -1,9 +1,10 @@
 import { readFile } from "node:fs/promises";
-import { convertPathToPattern, glob } from "tinyglobby";
+import { glob } from "tinyglobby";
+import { isCacheFile } from "./cache-dir";
 import type { IconOption } from "./types";
 import { scanIcons } from "./scan";
 
-export async function sourceFiles(patterns: string[], cwd: string, exclude?: string) {
+export async function sourceFiles(patterns: string[], cwd: string) {
   if (
     !Array.isArray(patterns) ||
     patterns.length === 0 ||
@@ -11,17 +12,14 @@ export async function sourceFiles(patterns: string[], cwd: string, exclude?: str
   ) {
     throw new TypeError("scan must be a non-empty array of file patterns");
   }
-  const ignore = ["**/node_modules/**", "**/.git/**"];
-  if (exclude) {
-    ignore.push(`${convertPathToPattern(exclude)}/**`);
-  }
   const files = await glob(patterns, {
     cwd,
     absolute: true,
-    ignore,
+    ignore: ["**/node_modules/**", "**/.git/**"],
     followSymbolicLinks: false,
   });
-  return files.toSorted();
+  // An absolute ignore pattern can change the root tinyglobby walks.
+  return files.filter((file) => !isCacheFile(file)).toSorted();
 }
 
 /** CLI and Vite share the same glob semantics and explicit additions for dynamic names. */
@@ -30,9 +28,8 @@ export async function scanFiles(
   option: IconOption,
   patterns: string[],
   cwd: string,
-  exclude?: string,
 ) {
-  const files = await sourceFiles(patterns, cwd, exclude);
+  const files = await sourceFiles(patterns, cwd);
   const texts = await Promise.all(files.map((file) => readFile(file, "utf8")));
   const found = await scanIcons(input, texts);
   const ligatures = [...new Set([...(option.ligatures ?? []), ...found.ligatures])];

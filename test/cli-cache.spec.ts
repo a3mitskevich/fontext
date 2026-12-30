@@ -74,13 +74,35 @@ test("shares the chosen directory across batch jobs and bypasses it for dry runs
   expect(fs.readdirSync(file("shared/fontext-v1"))).toHaveLength(2);
 });
 
+test("a cache path cannot change which sources a glob matches", () => {
+  fs.writeFileSync(file("font.ttf"), ttfOriginalFont);
+  fs.mkdirSync(file("src"));
+  fs.writeFileSync(file("src/a.html"), '"home"');
+  const scan = [
+    "-i",
+    "font.ttf",
+    "-n",
+    "UI",
+    "--scan",
+    "src/**/*.html",
+    "-f",
+    "woff2",
+    "-l",
+    "add",
+  ];
+  const ordinary = run(scan);
+  for (const flags of [[], ["--no-cache"], ["--dry-run"]]) {
+    expect(run([...scan, "--cache-dir", "!cache", ...flags])).toEqual(ordinary);
+  }
+});
+
 test("rescans each batch job and regenerates assets on a hit", () => {
   fs.writeFileSync(file("icons.ttf"), ttfOriginalFont);
   fs.writeFileSync(
     file(".fontextrc.json"),
     JSON.stringify({
       input: "icons.ttf",
-      formats: ["ttf"],
+      formats: ["ttf", "svg"],
       css: true,
       cacheDir: "src",
       batch: [
@@ -98,9 +120,14 @@ test("rescans each batch job and regenerates assets on a hit", () => {
   expect(fs.readFileSync(file("all.css"), "utf8")).toContain(".icon-home");
   expect(fs.readdirSync(file("src/fontext-v1"))).toHaveLength(2);
   fs.writeFileSync(file("src/view.html"), '"add"');
-  expect(run([])).not.toEqual(initial);
+  const changed = run([]);
+  expect(changed).not.toEqual(initial);
   const css = fs.readFileSync(file("all.css"), "utf8");
   expect(css).toContain(".icon-add");
   expect(css).not.toContain(".icon-home");
   expect(fs.readdirSync(file("src/fontext-v1"))).toHaveLength(3);
+  fs.symlinkSync(file("src"), file("alias"), "junction");
+  expect(run(["--cache-dir", "alias"])).toEqual(changed);
+  expect(run(["--cache-dir", file("other")])).toEqual(changed);
+  expect(run(["--no-cache"])).toEqual(changed);
 });

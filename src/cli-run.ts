@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import extract from "./extract";
-import { cachePaths } from "./cache-dir";
 import { parseFlags } from "./cli-args";
 import { findConfig, resolveEntry, type Job } from "./cli-config";
 import { printHelp, printVersion } from "./cli-help";
@@ -16,7 +15,7 @@ import {
 import { watchInputs } from "./cli-watch";
 import { scanFiles } from "./scan-files";
 
-async function runOne(job: Job, mode: OutputMode, run: typeof extract, entries?: string) {
+async function runOne(job: Job, mode: OutputMode, run: typeof extract) {
   const content = await readFile(job.inputPath);
   const spinner =
     mode.isJson || mode.isSilent ? undefined : createSpinner(`Extracting ${job.fontName}...`);
@@ -24,7 +23,7 @@ async function runOne(job: Job, mode: OutputMode, run: typeof extract, entries?:
     const { extractOpts, scan } = job;
     const scanned =
       scan && (!extractOpts.engine || extractOpts.engine === "icon")
-        ? await scanFiles(content, extractOpts, scan, process.cwd(), entries)
+        ? await scanFiles(content, extractOpts, scan, process.cwd())
         : undefined;
     const result = await run(content, scanned?.option ?? extractOpts);
     return { result, inputs: [job.inputPath, ...(scanned?.files ?? [])] };
@@ -65,15 +64,14 @@ export async function main(args: string[]) {
     ? batch.map((entry) => resolveEntry({ ...config, ...entry }, values, false))
     : [resolveEntry(config ?? {}, values)];
   const cacheDir = values["cache-dir"] ?? config?.cacheDir ?? (values.cache ? ".cache" : undefined);
-  const paths = cacheDir === undefined ? undefined : cachePaths(cacheDir);
   let run = extract;
-  if (!isDryRun && values.cache !== false && paths) {
+  if (!isDryRun && values.cache !== false && cacheDir !== undefined) {
     const { createFontCache } = await import("./cache");
-    run = createFontCache(paths.parent).extract;
+    run = createFontCache(cacheDir).extract;
   }
   const summaries = [];
   for (const job of jobs) {
-    const { result, inputs } = await runOne(job, mode, run, paths?.entries);
+    const { result, inputs } = await runOne(job, mode, run);
     summaries.push(writeOutput(job, result, mode));
     if (!batch && values.watch && !isDryRun) {
       const announce = () => {
@@ -84,7 +82,7 @@ export async function main(args: string[]) {
       watchInputs(
         inputs,
         async () => {
-          const next = await runOne(job, mode, run, paths?.entries);
+          const next = await runOne(job, mode, run);
           const summary = writeOutput(job, next.result, mode);
           if (isJson) {
             console.log(JSON.stringify(summary));
