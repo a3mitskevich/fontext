@@ -82,6 +82,7 @@ function runChecks(item: BrowserCase): Promise<Check[]> {
     case "browser": {
       return runBrowserEntry(item.calls);
     }
+    case "kerning":
     case "merge": {
       return runMergeCase(item);
     }

@@ -31,6 +31,24 @@ In each measurement, positive `topShift` means the ink starts lower and positive
 `widthDelta` means the output is wider, in pixels at the reported font size.
 `mismatch` counts covered pixels outside the raster tolerance.
 
+## Diagnose kerning differences
+
+The full run includes both the strict `merge-rtl` comparison and the independent
+`merge-kerning` diagnostic. To collect just the measurements on a Mac, run
+
+```sh
+npm run test:e2e:safari -- merge-kerning
+```
+
+The diagnostic uses the same source, merged font and subset with a donor as
+`merge-rtl`, plus five controls with `kern`, `GPOS` or both tables removed.
+Each check name lists the font, size, requested direction and kerning mode.
+`kerning.widths` maps each sample to its width in pixels. `observedDirection`
+and `observedKerning` record the canvas settings after assignment, or `null`
+when unsupported. A complete report contains 216 checks with seven widths each.
+Success means all fonts loaded and all 1,512 widths were positive and finite.
+`merge-rtl` still fails if the output advances differ from the source by 0.5px or more.
+
 ## Other ways to run the same cases
 
 - `npm run test:e2e:browsers` runs Playwright Chromium, Firefox and WebKit.

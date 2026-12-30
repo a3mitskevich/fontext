@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { caseResult, ranges, reportCheck, selectCases } from "../e2e/manifest.ts";
+import {
+  caseResult,
+  kerningRows,
+  kerningTexts,
+  ranges,
+  reportCheck,
+  selectCases,
+} from "../e2e/manifest.ts";
 import { runSession, safariCases } from "../e2e/safari.mjs";
 
 // Exercise the actual Playwright registrations without building fonts, a server or a Mac.
@@ -34,6 +41,13 @@ const check = {
   },
 };
 const input = { id: "x", kind: "split" };
+const kerningCase = {
+  id: "merge-kerning",
+  title: "Kerning diagnostics",
+  kind: "kerning",
+  fonts: Object.fromEntries(kerningRows.map(({ font }) => [font, `${font}.ttf`])),
+};
+cases.push(kerningCase);
 const pass = (name) => ({ name, passed: true, detail: "" });
 function checksFor(id) {
   switch (cases.find((item) => item.id === id)?.kind) {
@@ -42,6 +56,18 @@ function checksFor(id) {
     }
     case "merge": {
       return [pass('source advance "AV"')];
+    }
+    case "kerning": {
+      return kerningRows.map(({ name, direction, kerning, size }) => ({
+        name,
+        passed: true,
+        detail: "",
+        kerning: {
+          observedDirection: direction,
+          observedKerning: kerning,
+          widths: Object.fromEntries(kerningTexts.map((text) => [text, size])),
+        },
+      }));
     }
     case "font": {
       return [pass("ttf loads"), check, pass('ttf advance "AV"')];
@@ -109,6 +135,8 @@ describe("shared browser checks", () => {
     [[{ id: "browser-entry", kind: "browser", calls: [] }], []],
     [[{ id: "empty-font", kind: "font", samples: [] }], []],
     [[{ id: "empty-merge", kind: "merge", samples: [] }], []],
+    [[{ ...kerningCase, fonts: { source: "source.ttf" } }], []],
+    [[{ ...kerningCase, fonts: { ...kerningCase.fonts, merged: "source.ttf" } }], []],
     [[{ ...cases[3], samples: [...cases[3].samples, { text: "fi", fonts: [] }] }], []],
     [[cases[0], cases[0]], []],
     [cases, [""]],
@@ -134,6 +162,35 @@ describe("shared browser checks", () => {
     const response = page(cases[0].id);
     response.cases[0].checks[1] = { ...check, measurement: { ...check.measurement, covered: 0 } };
     expect(() => caseResult(response, cases[0], "head")).toThrow(/invalid measurement/u);
+  });
+
+  it("keeps all kerning measurements in the Safari report", async () => {
+    const { report, promise } = run(sessionRequest(), [kerningCase]);
+    await promise;
+    const { checks } = report.cases[0];
+    expect(checks).toEqual(checksFor(kerningCase.id));
+    expect(new Set(checks.map(({ name }) => name)).size).toBe(216);
+    expect(checks.flatMap(({ kerning }) => Object.values(kerning.widths))).toHaveLength(1512);
+  });
+
+  it("rejects partial, reordered or invalid kerning measurements", () => {
+    const response = page(kerningCase.id);
+    const { checks } = response.cases[0];
+    const validate = () => caseResult(response, kerningCase, "head");
+    checks.reverse();
+    expect(validate).toThrow(/incomplete/u);
+    checks.reverse();
+    const [first] = checks;
+    const { kerning } = first;
+    delete first.kerning;
+    expect(validate).toThrow(/incomplete/u);
+    first.kerning = kerning;
+    delete kerning.widths.AV;
+    expect(validate).toThrow(/invalid kerning/u);
+    kerning.widths.AV = 0;
+    expect(validate).toThrow(/invalid kerning/u);
+    kerning.widths.AV = Number.POSITIVE_INFINITY;
+    expect(validate).toThrow(/invalid kerning/u);
   });
 
   it("accepts a path-like sample after the page redacts its name", () => {

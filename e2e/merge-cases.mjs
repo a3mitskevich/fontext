@@ -12,6 +12,16 @@ async function subset(primary, selection) {
   return result.ttf;
 }
 
+function withoutTables(bytes, ...tags) {
+  const font = FontIo.readSfntOtf(bytes);
+  for (const tag of tags) {
+    if (!font.tables.delete(tag)) {
+      throw new Error(`Missing ${tag} in the kerning fixture`);
+    }
+  }
+  return FontIo.writeSfntOtf(font);
+}
+
 /** Expected advances at 1000px, either fixed or measured with the named source in this browser. */
 export async function buildMergeCases(asset, writeFont) {
   const cases = [];
@@ -20,6 +30,7 @@ export async function buildMergeCases(asset, writeFont) {
       Object.entries(fonts).map(([label, bytes]) => [label, writeFont(id, label, bytes)]),
     );
     cases.push({ kind: "merge", id, title, fonts: paths, samples });
+    return paths;
   }
 
   const scripts = asset("font-scripts.ttf");
@@ -47,20 +58,35 @@ export async function buildMergeCases(asset, writeFont) {
   );
 
   const rtl = withRtlPairs(scripts);
-  add(
+  const rtlMerged = await mergeFonts(rtl, pairs);
+  const rtlSubset = await subset(rtl, { characters: "AV\u0301bcאבاد", donor: { input: pairs } });
+  const rtlPaths = add(
     "merge-rtl",
     "Legacy kerning survives combining marks and right-to-left runs",
-    {
-      source: rtl,
-      merged: await mergeFonts(rtl, pairs),
-      subset: await subset(rtl, { characters: "AV\u0301bcאבاد", donor: { input: pairs } }),
-    },
+    { source: rtl, merged: rtlMerged, subset: rtlSubset },
     ["A\u0301V", "בא", "אב", "دا", "اد"].map((text) => ({
       text,
       expected: "source",
       fonts: ["merged", "subset"],
     })),
   );
+
+  // Isolate each positioning table using the exact same inputs as the strict comparison.
+  const id = "merge-kerning";
+  const control = (label, bytes, ...tags) => writeFont(id, label, withoutTables(bytes, ...tags));
+  cases.push({
+    kind: "kerning",
+    id,
+    title: "Canvas kerning diagnostics for legacy kern and GPOS",
+    fonts: {
+      ...rtlPaths,
+      sourceNoKern: control("sourceNoKern", rtl, "kern"),
+      mergedNoGPOS: control("mergedNoGPOS", rtlMerged, "GPOS"),
+      mergedNoKern: control("mergedNoKern", rtlMerged, "kern"),
+      mergedNoBoth: control("mergedNoBoth", rtlMerged, "GPOS", "kern"),
+      subsetNoGPOS: control("subsetNoGPOS", rtlSubset, "GPOS"),
+    },
+  });
 
   const mixed = withPairValues(scripts, "mixed");
   add(
