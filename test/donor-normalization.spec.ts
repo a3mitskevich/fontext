@@ -140,6 +140,24 @@ describe("ligatures formed through Unicode normalization", () => {
     }
   });
 
+  it("can use the donor's Á even when both literal inputs are missing", async () => {
+    const result = await extract(multiLookupFont, {
+      ...options,
+      ligatures: ["A\u0301"],
+      donor: { input: accentFont("composed only") },
+      coverage: true,
+      split: "scripts",
+    } satisfies SubsetOption);
+    expect(result.report.coverage).toEqual({
+      fromPrimary: [],
+      fromDonor: [],
+      missing: [65, acute],
+      excluded: [],
+    });
+    expect(result.meta.map(({ name }) => name)).toEqual(["Á"]);
+    expect(result.chunks?.[0].codePoints).toEqual([composed]);
+  });
+
   it("does not require a donor substitution across the primary's A and a donor mark", async () => {
     const { ttf } = await extract(scriptsFont, { ...options, characters: "A" });
     expect.assert(ttf);

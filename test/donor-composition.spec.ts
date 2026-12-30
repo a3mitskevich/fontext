@@ -1,5 +1,5 @@
 import { FontIo, Ot } from "ot-builder";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import type { FontTransform, SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
 import { extract, multiLookupFont, scriptsFont, variableFont } from "./setup";
@@ -64,7 +64,25 @@ const dropSubstitutions =
     return encode(font);
   };
 
-describe("composition with an excluded final mapping", () => {
+test("checks primary ligatures without a merge when coverage or an empty filter is set", async () => {
+  const donor = { input: Buffer.alloc(0) };
+  const selection = {
+    ...options,
+    ligatures: ["fi"],
+    transform: dropSubstitutions(),
+    coverage: false,
+    donor,
+  };
+  await expect(extract(scriptsFont, selection)).resolves.toHaveProperty("ttf");
+  await expect(extract(scriptsFont, { ...selection, coverage: true })).rejects.toThrow(
+    'lost the requested ligature "fi"',
+  );
+  await expect(
+    extract(scriptsFont, { ...selection, donor: { ...donor, characters: "" } }),
+  ).rejects.toThrow('lost the requested ligature "fi"');
+});
+
+describe("composition with an excluded or missing final mapping", () => {
   const text = "A\u030a\u0301";
 
   it.each([
@@ -127,6 +145,24 @@ describe("composition with an excluded final mapping", () => {
       }
     },
   );
+
+  it("keeps Å with an explicit filter even when it excludes no requested code points", async () => {
+    const result = await extract(multiLookupFont, {
+      ...options,
+      characters: "Ǻb",
+      ligatures: [text],
+      donor: { input: incompleteAccent(0x03_0a, 0x01_fa), characters: `${text}Ǻb` },
+    });
+    expect(result.report.coverage).toEqual({
+      fromPrimary: [98],
+      fromDonor: [65, 0x03_01],
+      missing: [0x01_fa, 0x03_0a],
+      excluded: [],
+    });
+    for (const data of [result.ttf, result.chunks?.[0].ttf]) {
+      await checkPartial(data, [65, 98, 0xc5, 0x03_01]);
+    }
+  });
 
   const missingRing = { ...partial, excluded: [0x01_fa], missing: [0x03_0a] };
 

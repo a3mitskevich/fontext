@@ -1,6 +1,6 @@
 import type { Axes, TableSizes } from "../types";
 import { toSfnt } from "../font/container";
-import { openFont, type VariationAxis } from "../font/font";
+import { openFont, type OpenedFont, type VariationAxis } from "../font/font";
 import { prepareSource } from "../font/prepare";
 import { toBuffer } from "../input";
 import { decodeWoff2 } from "../woff2";
@@ -25,10 +25,24 @@ export interface SourceFont {
   readonly axes: InstanceAxes;
 }
 
-/** Reads the input once: WOFF and WOFF2 are decompressed, a variable font instanced. */
-export async function loadSource(input: Buffer, axes: Axes | undefined): Promise<SourceFont> {
+/** Coverage uses the original cmap, before table repairs and axis pinning. */
+export interface OpenedInput {
+  readonly input: Buffer;
+  readonly sfnt: Uint8Array;
+  readonly font: OpenedFont;
+}
+
+export async function readInput(input: Buffer): Promise<OpenedInput> {
   const sfnt = await toSfnt(input, decodeWoff2);
-  const font = await openFont(sfnt);
+  return { input, sfnt, font: await openFont(sfnt) };
+}
+
+/** Prepare the source from raw bytes or the input already opened for coverage. */
+export async function loadSource(
+  data: Buffer | OpenedInput,
+  axes: Axes | undefined,
+): Promise<SourceFont> {
+  const { input, sfnt, font } = Buffer.isBuffer(data) ? await readInput(data) : data;
   const { axes: inputAxes } = font;
   const inputTables = tableSizes(sfnt);
   const source = prepareSource(sfnt, font, inputTables);

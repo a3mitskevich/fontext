@@ -327,8 +327,9 @@ is WOFF2. To use several fonts, give each plugin a distinct `moduleId` ending in
 | `unicodeRanges`  | `string[]`       | `[]`                   | Unicode ranges to extract (e.g. `['U+E000-U+E100', 'U+F000']`)                                                                                                         |
 | `characters`     | `string`         | —                      | Characters to keep (e.g. `'ABCabc0123'`) — subset engine only                                                                                                          |
 | `donor`          | `SubsetDonor`    | —                      | Supply missing characters from another TTF, [subset engine only](#combining-truetype-fonts) |
+| `coverage`       | `boolean`        | `false`                | Include [input mappings](#combining-truetype-fonts) in `report.coverage` for the whole subset (Node API only) |
 | `preserveMetrics` | `boolean`       | `false`                | Keep source advances, em and line metrics in the icon engine |
-| `ignoreControls` | `boolean`        | `false`                | Leave control characters out of the `missing-characters` warning — subset engine only                                                                                  |
+| `ignoreControls` | `boolean`        | `false`                | Skip unmapped controls and default ignorables in donor lookup, coverage and the `missing-characters` warning (subset only) |
 | `engine`         | `Engine`         | `'icon'`               | `'icon'` for ligature fonts, `'subset'` for text fonts (preserves kerning), `'convert'` to change format only                                                          |
 | `formats`        | `Formats[]`      | depends on engine      | See [Output formats](#output-formats). The `subset` engine produces binary formats only. |
 | `safariFix`      | `boolean`        | `false`                | Patch OS/2 and hhea metrics for Safari                                                                                                                                 |
@@ -716,7 +717,7 @@ const { woff2, warnings } = await extract(latinTtf, {
 ```
 
 Use `donor.characters` to limit which requested gaps the donor can fill. It never adds to the
-request or replaces a primary glyph. Omit it to fill every gap the donor covers, or use `""`
+request or replaces a primary glyph. Omit it to allow every eligible gap, or use `""`
 to fill none. If no eligible gap remains, Fontext skips parsing the donor and produces the
 same font bytes as a subset of the primary alone.
 
@@ -749,33 +750,42 @@ at most once. Leave reporting off for large ranges if you don't need the lists.
 | `missing` | Unmapped by the primary and by the donor if supplied. |
 | `excluded` | Missing from the primary and outside `donor.characters`. The donor may or may not have a glyph. |
 
-With `ignoreControls: true`, unmapped controls and default ignorables (including variation
-selectors) skip donor lookup and reporting. A transform may map them even with an empty
-donor list. Mapped primary characters stay. By default an
-unmapped selector can appear in `missing` or `excluded` even when its variation sequence
-works. The report describes input mappings. A ligature can form without a separate glyph
-for every letter, and internal components and normalization steps can survive without being
-requested. If you also request a normalization step and exclude it from the donor, that
-mapping stays out. Fontext keeps any remaining composition steps and checks ligatures that
-still form through other substitutions.
+Fontext checks the primary first. With `ignoreControls: true`, controls and default
+ignorables mapped by the primary stay in `fromPrimary`. For those missing from the primary,
+Fontext skips donor lookup and all four lists even if `donor.characters` explicitly allows
+them. A donor ligature that needs a separate glyph for a variation selector may then fall
+back to the base character. A transform may map ignored codes even with an empty list.
+With the default `ignoreControls: false`, an unmapped selector can appear in `missing`
+or `excluded` even when its variation sequence works.
+
+Coverage describes the literal input mappings. For example, suppose the donor maps only
+`Á` and the primary maps neither `A` nor the combining acute accent. With no donor filter,
+`ligatures: ["A\u0301"]` can still select `Á` through Unicode normalization while
+`missing` is `[65, 769]` and `fromDonor` is empty.
+If you explicitly request and exclude a normalization step, its mapping stays out.
+Fontext keeps the remaining steps and checks ligatures that form through other substitutions.
 
 - `missing-characters` warns only about unmapped `characters`, skipping intentional exclusions
   and default ignorables. With `split: "scripts"`, coverage and this warning belong to the
-  unsplit result. Use each chunk's `codePoints` to inspect its actual mappings.
+  unsplit result. A `transform` that adds a mapping leaves both `report.coverage` and the warning
+  unchanged. Use each chunk's `codePoints` to inspect its actual mappings.
 - With a donor or `coverage: true`, losing a requested, available character during subsetting
   or a `transform` rejects the call, including in a chunk. A transform also cannot introduce
-  an explicitly excluded mapping. New mappings from a transform do not change the input report.
-  When the fonts are merged, this check also covers requested ligatures that formed
-  entirely in one source and Unicode variation sequences in `characters` or `ligatures`
-  supported by the font supplying the base character. If a sequence produces several
-  glyphs, a custom transform must preserve any unrequested intermediate mappings it needs.
-  Fontext does not verify each of those steps after a transform.
-  A subset selected by `ligatures` can also map characters HarfBuzz uses during
-  Unicode normalization before GSUB. For example, `"A\u0301"` can select `Á` even if
-  the font has no separate acute accent. When `"A\u030A\u0301"` forms `Ǻ`, the subset
-  also keeps the intermediate `Å`. Conversely, `"Á"` can select `A` and the
-  combining accent when a substitution joins them. This applies to either input.
-  Size and axis reports refer to the primary input. A user `transform` runs on the combined
+  an explicitly excluded mapping.
+- After a merge, Fontext also checks requested ligatures that formed entirely in one
+  source and Unicode variation sequences in `characters` or `ligatures` supported by the
+  font supplying the base character. Setting `coverage: true` or specifying
+  `donor.characters` (even `""`) enables these checks without a merge. After a `transform`,
+  Fontext also checks for lost selector ligatures even without either option.
+  If a sequence produces several glyphs, a custom transform must preserve any unrequested
+  intermediate mappings it needs. Fontext does not verify each step after a transform.
+- When `"A\u030A\u0301"` in `ligatures` forms `Ǻ` during normalization before GSUB, the subset
+  also keeps the intermediate `Å`. If the font lacks both `Ǻ` and the combining ring,
+  an explicit `donor.characters` list can preserve `Å` where omitting the list loses it,
+  even with identical coverage. Normalization can also decompose a character in either
+  input. For example, `"Á"` can select `A` and the combining accent when a substitution
+  joins them.
+- Size and axis reports refer to the primary input. A user `transform` runs on the combined
   subset, once per output including chunks.
 - Both operations require individual, uncompressed TTFs with `glyf` outlines for merging.
   The first must include `name` and `OS/2` and may be static or variable.

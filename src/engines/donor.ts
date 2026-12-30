@@ -9,7 +9,7 @@ import type { Optimization } from "../optimization";
 import type { CoverageReport, FontWarning, SubsetOption } from "../types";
 import { hbSubset, SubsetFlag } from "./hb-subset";
 import { kernLossWarnings } from "./kerning";
-import { loadSource, type SourceFont } from "./source";
+import { loadSource, type OpenedInput, readInput, type SourceFont } from "./source";
 
 type Sequence = readonly [base: number, selector: number];
 
@@ -151,7 +151,7 @@ async function preparePrimary(content: Buffer, points: ReadonlySet<number>, drop
   return { base, warnings };
 }
 
-/** Classify literal inputs before instancing. Open the donor only at the first eligible gap. */
+/** Use the original cmap for literal inputs. Open the donor only at the first eligible gap. */
 async function selectCoverage(
   first: OpenedFont,
   points: ReadonlySet<number>,
@@ -160,28 +160,33 @@ async function selectCoverage(
   const report: CoverageReport | undefined = coverage
     ? { fromPrimary: [], fromDonor: [], missing: [], excluded: [] }
     : undefined;
-  const available = new Set<number>();
+  const primaryPoints = new Set<number>();
   const extra = new Set<number>();
   const allowed = donor?.characters === undefined ? undefined : new Set(donor.characters);
-  const gap = (cp: number) => !available.has(cp) && !(ignoreControls && isControlOrIgnorable(cp));
-  const excluded = allowed
-    ? (cp: number) => points.has(cp) && gap(cp) && !allowed.has(String.fromCodePoint(cp))
-    : undefined;
-  const eligible = (cp: number) => gap(cp) && !excluded?.(cp);
+  function classifyGap(cp: number) {
+    if (ignoreControls && isControlOrIgnorable(cp)) {
+      return "ignored";
+    }
+    return allowed && !allowed.has(String.fromCodePoint(cp)) ? "excluded" : "eligible";
+  }
+
   const selectors: number[] = [];
-  let second: { input: Buffer; font: OpenedFont } | undefined;
+  let second: OpenedInput | undefined;
   for (const cp of points) {
     if (donor && isVariationSelector(cp)) {
       selectors.push(cp);
     }
-    if (first.glyphForCodePoint(cp)) {
-      available.add(cp);
+    const kind = first.glyphForCodePoint(cp) ? "primary" : classifyGap(cp);
+    if (kind === "primary") {
+      primaryPoints.add(cp);
       report?.fromPrimary.push(cp);
-    } else if (eligible(cp)) {
+    } else if (kind === "excluded") {
+      report?.excluded.push(cp);
+    } else if (kind === "eligible") {
       if (donor && !second) {
         const input = toBuffer(donor.input);
         assertMergeInput(input, "donor");
-        second = { input, font: await createFont(input) };
+        second = await readInput(input);
       }
       if (second?.font.glyphForCodePoint(cp)) {
         extra.add(cp);
@@ -189,58 +194,54 @@ async function selectCoverage(
       } else {
         report?.missing.push(cp);
       }
-    } else if (report && excluded?.(cp)) {
-      report.excluded.push(cp);
     }
   }
-  return { available, extra, second, eligible, excluded, selectors, coverage: report };
+  return { primaryPoints, extra, second, selectors, classifyGap, coverage: report };
 }
 
 /** Plan ownership separately from the additional mappings needed internally for shaping. */
 export async function addDonor(
   primary: SourceFont,
+  first: OpenedFont,
   points: ReadonlySet<number>,
   option: SubsetOption,
   optimization: Optimization,
 ): Promise<SubsetSource> {
   const { donor, characters = "", ligatures = [] } = option;
-  const first = await createFont(primary.input);
+  const filtered = donor?.characters !== undefined;
+  const checkLayout = option.coverage === true || filtered;
   const plan = await selectCoverage(first, points, option);
-  const { available, extra, second, eligible, excluded, selectors, coverage } = plan;
+  const { primaryPoints, extra, second, selectors, classifyGap, coverage } = plan;
+  // Only requested nominal mappings are mandatory after a transform.
+  const available = second ? primaryPoints.union(extra) : primaryPoints;
+  const excluded = filtered
+    ? (cp: number) => points.has(cp) && !available.has(cp) && classifyGap(cp) === "excluded"
+    : undefined;
   const source = { ...primary, available, excluded, coverage };
-  // Preserve the original no-merge checks when neither new option was requested.
-  const checkLayout = coverage || excluded;
   if (!second && !checkLayout) {
     return source;
   }
   const inputs = new Set<number>();
   const selection = { points, inputs, excluded, selectors };
-  const formed = await formedLigatures(ligatures, available, primary, first, selection);
+  const formed = await formedLigatures(ligatures, primaryPoints, primary, first, selection);
   const sequences = variationSequences([characters, ...ligatures], first, second?.font);
   if (!second) {
     return { ...source, formed, sequences };
   }
-  const supplement = await loadSource(second.input, donor?.axes);
+  const supplement = await loadSource(second, donor?.axes);
   if (sfntTable(supplement.content, "fvar")) {
     throw new Error("Pin all donor axes with donor.axes before subsetting");
   }
+  const eligible = (cp: number) => !primaryPoints.has(cp) && classifyGap(cp) === "eligible";
   const candidates = ligatures.filter(
     (text) => !formed.has(text) && [...text].some((char) => eligible(Number(char.codePointAt(0)))),
   );
   const added = await formedLigatures(candidates, extra, supplement, second.font, selection, first);
-  // Only requested nominal mappings are mandatory after transform.
-  const primaryPoints = new Set(available);
-  for (const cp of extra) {
-    available.add(cp);
-  }
   // HarfBuzz can compose letters before GSUB, even partway if the font lacks the full composition.
   // Keep the intermediate mappings until the final subset selects the actual layout glyphs.
   for (const cp of inputs) {
-    if (first.glyphForCodePoint(cp)) {
-      primaryPoints.add(cp);
-    } else {
-      extra.add(cp);
-    }
+    const owner = first.glyphForCodePoint(cp) ? primaryPoints : extra;
+    owner.add(cp);
   }
   if (extra.size === 0) {
     return checkLayout ? { ...source, formed, sequences } : source;
@@ -250,7 +251,7 @@ export async function addDonor(
     primaryPoints.add(cp);
   }
   return mergeSelection(
-    { ...source, formed: new Set([...formed, ...added]), sequences },
+    { ...source, formed: formed.union(added), sequences },
     { primaryPoints, selectors, extra, supplement, font: second.font },
     optimization,
   );
