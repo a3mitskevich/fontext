@@ -84,6 +84,58 @@ const cases = (input: Buffer) =>
     ["donor", multiLookupFont, { ...options, characters: "b", donor: { input } }],
   ] as const;
 
+/** A second lookup skips base glyphs. Only GDEF marks the first result as a ligature. */
+function classifiedLigature(ignoreBase: boolean) {
+  const font = FontIo.readFont(FontIo.readSfntOtf(scriptsFont), Ot.ListGlyphStoreFactory);
+  const base = font.cmap?.unicode.get(65);
+  const mark = font.cmap?.unicode.get(0x03_01);
+  const liga = font.gsub?.lookups[0];
+  expect.assert(base && mark && font.gsub && liga?.type === Ot.Gsub.LookupType.Ligature);
+  const to = liga.mapping[0].to;
+  liga.mapping = [{ from: [base, mark], to }];
+  base.horizontal = { start: 0, end: 800 };
+  const replace = new Ot.Gsub.Single();
+  replace.mapping.set(to, base);
+  replace.ignoreGlyphs = new Set(ignoreBase ? [base] : []);
+  font.gsub.lookups.push(replace);
+  font.gsub.features[0].lookups.push(replace);
+  font.gdef = new Ot.Gdef.Table();
+  font.gdef.glyphClassDef = new Map([
+    [base, Ot.Gdef.GlyphClass.Base],
+    [mark, Ot.Gdef.GlyphClass.Mark],
+    [to, Ot.Gdef.GlyphClass.Ligature],
+  ]);
+  return FontIo.writeSfntOtf(FontIo.writeFont(font));
+}
+
+describe("requested ligatures when dropping GDEF", () => {
+  const source = classifiedLigature(true);
+  const accent = "A\u0301";
+  const settings = { ligatures: [accent], layoutFeatures: "all" as const };
+
+  it.each(cases(source))(
+    "should reject loss of the %s substitution even with all features",
+    async (_, input, request) => {
+      const subset = (dropTables: string[]) =>
+        extract(input, { ...request, ...settings, dropTables });
+      expect(advance(source, accent)).toBe(800);
+      const { ttf } = await subset([]);
+      expect.assert(ttf);
+      expect(advance(ttf, accent)).toBe(800);
+      await expect(subset(["GDEF"])).rejects.toThrow("Cannot drop GDEF");
+    },
+  );
+
+  it.each(cases(classifiedLigature(false)))(
+    "should let the %s substitution survive without GDEF",
+    async (_, input, request) => {
+      const { ttf } = await extract(input, { ...request, ...settings, dropTables: ["GDEF"] });
+      expect.assert(ttf);
+      expect(advance(ttf, accent)).toBe(800);
+    },
+  );
+});
+
 test("should share one verification pass across unencoded ligatures and skip it for text", async () => {
   const font = FontIo.readFont(FontIo.readSfntOtf(multiLookupFont), Ot.ListGlyphStoreFactory);
   expect.assert(font.cmap);

@@ -160,8 +160,12 @@ async function subsetSfnt(
     flags: (output.flags ?? 0) | SubsetFlag.NO_LAYOUT_CLOSURE,
   };
   const subset = await hbSubset(source, input);
-  // Every feature keeps every ligature; a narrower set may leave one out
-  if (input.dropTables?.includes("GSUB") || input.layoutFeatures !== "*") {
+  // Even with all features, a GSUB lookup may depend on the glyph classes in GDEF.
+  if (
+    input.layoutFeatures !== "*" ||
+    input.dropTables?.includes("GSUB") ||
+    input.dropTables?.includes("GDEF")
+  ) {
     await assertLigaturesKept(font, subset, ligatures, source, input);
   }
   return subset;

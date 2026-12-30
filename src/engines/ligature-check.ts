@@ -19,9 +19,8 @@ function lostLigaturesError(lost: readonly string[], needed: readonly string[]):
 }
 
 /**
- * Throws when a requested ligature the source forms no longer forms in the subset, because its
- * layout features left out the feature that forms it; the subset would hold the ligature glyph
- * that nothing reaches. Ligatures the source doesn't form keep their letters, as before.
+ * Rejects a requested ligature lost when filtering layout features or dropping tables.
+ * Ligatures the source doesn't form keep their letters, as before.
  */
 export async function assertLigaturesKept(
   source: Font,
@@ -64,6 +63,9 @@ export async function assertLigaturesKept(
   const texts = lost.map(({ text }) => text);
   if (input.dropTables?.includes("GSUB")) {
     throw new Error(`Cannot drop GSUB: required for ligatures ${quoted(texts)}`);
+  }
+  if (input.layoutFeatures === "*" && input.dropTables?.includes("GDEF")) {
+    throw new Error(`Cannot drop GDEF: required for ligatures ${quoted(texts)}`);
   }
   // Disabling a feature can suggest a tag for the diagnostic. Only the subset proves the loss.
   const kept = new Set(output.gsubFeatures());
