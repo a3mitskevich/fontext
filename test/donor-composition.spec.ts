@@ -83,6 +83,63 @@ describe("composition with an excluded final mapping", () => {
     }
   });
 
+  async function checkPartial(bytes: Uint8Array | undefined, points: number[]) {
+    expect.assert(bytes);
+    const output = await openFont(bytes);
+    expect(output.codePoints).toEqual(points);
+    expect(output.shape(text).map(({ id }) => id)).toEqual([
+      output.glyphForCodePoint(0xc5),
+      output.glyphForCodePoint(0x03_01),
+    ]);
+  }
+
+  const partial = {
+    fromPrimary: [],
+    fromDonor: [65, 0x03_01],
+    excluded: [0x01_fa, 0x03_0a],
+    missing: [],
+  };
+
+  it.each([
+    [true, partial],
+    [false, undefined],
+  ] as const)(
+    "keeps Å when the ring and Ǻ are excluded with coverage = %s",
+    async (coverage, expected) => {
+      const result = await extract(multiLookupFont, {
+        ...options,
+        coverage,
+        characters: "Ǻ",
+        ligatures: [text],
+        donor: { input: accentFont("Å", false), characters: "A\u0301" },
+      });
+      expect(result.report.coverage).toEqual(expected);
+      for (const data of [result.ttf, result.chunks?.[0].ttf]) {
+        await checkPartial(data, [65, 0xc5, 0x03_01]);
+      }
+    },
+  );
+
+  it("keeps a partial primary composition when merging an unrelated letter", async () => {
+    const primary = decode(accentFont("Å", false));
+    primary.cmap?.unicode.delete(0x01_fa);
+    primary.cmap?.unicode.delete(0x03_0a);
+    const result = await extract(encode(primary), {
+      ...options,
+      characters: "Ǻb",
+      ligatures: [text],
+      donor: { input: multiLookupFont, characters: "b" },
+    });
+    expect(result.report.coverage).toEqual({
+      ...partial,
+      fromPrimary: [65, 0x03_01],
+      fromDonor: [98],
+    });
+    for (const data of [result.ttf, result.chunks?.[0].ttf]) {
+      await checkPartial(data, [65, 98, 0xc5, 0x03_01]);
+    }
+  });
+
   it.each([undefined, "latin"])("detects loss of a fallback ligature in %s", async (script) => {
     const selection = {
       ...options,

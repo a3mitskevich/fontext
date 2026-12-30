@@ -55,23 +55,27 @@ function variationSequences(
 async function formedLigatures(
   texts: readonly string[],
   owned: ReadonlySet<number>,
-  requestedPoints: ReadonlySet<number>,
   source: SourceFont,
   original: OpenedFont,
-  inputs: Set<number>,
-  donor?: { primary: OpenedFont; excluded?: (cp: number) => boolean; selectors: number[] },
+  selection: {
+    points: ReadonlySet<number>;
+    inputs: Set<number>;
+    excluded?: (cp: number) => boolean;
+    selectors: readonly number[];
+  },
+  primary?: OpenedFont,
 ): Promise<Set<string>> {
   const result = new Set<string>();
   if (texts.length === 0) {
     return result;
   }
   const font = Object.keys(source.axes).length > 0 ? await createFont(source.content) : original;
-  const excluded = donor?.excluded;
+  const { points, inputs, excluded, selectors } = selection;
   let restricted: OpenedFont | undefined;
-  const intermediate = (cp: number) => !requestedPoints.has(cp) && original.glyphForCodePoint(cp);
+  const intermediate = (cp: number) => !points.has(cp) && original.glyphForCodePoint(cp);
   // A decomposition can cross the font boundary even if the literal text is one code point.
   const supplies = (cp: number) =>
-    owned.has(cp) || (intermediate(cp) && !donor?.primary.glyphForCodePoint(cp));
+    owned.has(cp) || (intermediate(cp) && !primary?.glyphForCodePoint(cp));
   for (const text of texts) {
     const own = [...text].every((char, index, chars) => {
       const cp = Number(char.codePointAt(0));
@@ -82,30 +86,32 @@ async function formedLigatures(
           original.variationGlyph(Number(chars[index - 1].codePointAt(0)), cp))
       );
     });
-    let trace = (restricted ?? font).traceLigature(text);
+    let trace = font.traceLigature(text);
+    const affected =
+      excluded && [...trace.inputs].some((cp) => excluded(cp) && !isVariationSelector(cp));
     // Without Ǻ the same text can still compose to Å and then use a GSUB substitution.
     // Retry once with the excluded mappings removed, keeping all other normalization paths.
-    if (
-      !restricted &&
-      excluded &&
-      [...trace.inputs].some((cp) => excluded(cp) && !isVariationSelector(cp))
-    ) {
-      const unicodes = font.codePoints.filter((cp) => !excluded(cp));
-      unicodes.push(...donor.selectors);
-      const reduced = await hbSubset(source.content, {
-        keepEverything: true,
-        unicodes,
-        glyphs: [],
-      });
-      restricted = await createFont(reduced);
+    if (primary && affected) {
+      if (!restricted) {
+        const unicodes = font.codePoints.filter((cp) => !excluded(cp));
+        unicodes.push(...selectors);
+        const reduced = await hbSubset(source.content, {
+          keepEverything: true,
+          unicodes,
+          glyphs: [],
+        });
+        restricted = await createFont(reduced);
+      }
       trace = restricted.traceLigature(text);
     }
-    const normalized =
-      trace.formed && trace.normalized.length > 0 && trace.normalized.every(supplies);
-    if (own || normalized) {
-      if (trace.formed) {
-        result.add(text);
-      }
+    const forms =
+      trace.formed && (own || (trace.normalized.length > 0 && trace.normalized.every(supplies)));
+    if (forms) {
+      result.add(text);
+    }
+    // A restriction can leave several glyphs, e.g. Å followed by an acute.
+    // Keep their inputs even when no single font can form the entire ligature.
+    if (own || forms || affected) {
       for (const cp of trace.inputs) {
         if (intermediate(cp)) {
           inputs.add(cp);
@@ -205,7 +211,8 @@ export async function addDonor(
     return source;
   }
   const inputs = new Set<number>();
-  const formed = await formedLigatures(ligatures, available, points, primary, first, inputs);
+  const selection = { points, inputs, excluded, selectors };
+  const formed = await formedLigatures(ligatures, available, primary, first, selection);
   const sequences = variationSequences([characters, ...ligatures], first, second?.font);
   if (!second) {
     return { ...source, formed, sequences };
@@ -217,11 +224,7 @@ export async function addDonor(
   const candidates = ligatures.filter(
     (text) => !formed.has(text) && [...text].some((char) => eligible(Number(char.codePointAt(0)))),
   );
-  const added = await formedLigatures(candidates, extra, points, supplement, second.font, inputs, {
-    primary: first,
-    excluded,
-    selectors,
-  });
+  const added = await formedLigatures(candidates, extra, supplement, second.font, selection, first);
   // Only requested nominal mappings are mandatory after transform.
   const primaryPoints = new Set(available);
   for (const cp of extra) {
