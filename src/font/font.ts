@@ -1,4 +1,5 @@
 import type * as HarfBuzzModule from "harfbuzzjs";
+import { loadHarfBuzz } from "./harfbuzz";
 import { readCmap } from "./cmap";
 import { compositionSteps } from "./composition";
 import { readLigatures, type LigatureRecord } from "./gsub";
@@ -190,9 +191,8 @@ export const openNominalFont = (sfnt: Uint8Array): Promise<NominalFont> => readF
 
 export const openFont = (sfnt: Uint8Array): Promise<OpenedFont> => readFont(sfnt, false);
 
-/** A static import would propagate HarfBuzz's top-level await and break require(). */
 async function readFont(sfnt: Uint8Array, nominalOnly: boolean): Promise<OpenedFont> {
-  const hb: HarfBuzz = await import("harfbuzzjs");
+  const hb = await loadHarfBuzz();
   const source = nominalSfnt(sfnt);
   const result = createFont(hb, sfnt, source, nominalOnly);
   bytesOpened += nominalOnly ? source.byteLength : sfnt.byteLength;

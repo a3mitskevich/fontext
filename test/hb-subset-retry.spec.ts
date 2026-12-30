@@ -19,7 +19,9 @@ test("should retry loading HarfBuzz after a failed read shared by concurrent cal
     { status: "rejected", reason: failure },
   ]);
 
-  const font = await subset();
+  const [font, concurrent] = await Promise.all([subset(), subset()]);
   expect(glyphCount(requiredSfntTable(font, "maxp"))).toBe(2);
+  expect(concurrent).toEqual(font);
+  await expect(subset()).resolves.toEqual(font);
   expect(readFile).toHaveBeenCalledTimes(2);
 });

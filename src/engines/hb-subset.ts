@@ -115,15 +115,21 @@ async function instantiate(): Promise<HbSubsetExports> {
   return hb;
 }
 
-let loading: Promise<HbSubsetExports> | undefined;
+let subsetModule: HbSubsetExports | Promise<HbSubsetExports> | undefined;
 
-/** The WebAssembly module, instantiated on first use; a failed load is tried again next time. */
-function loadHbSubset(): Promise<HbSubsetExports> {
-  loading ??= instantiate().catch((error: unknown) => {
-    loading = undefined;
-    throw error;
-  });
-  return loading;
+/** Share the load until it settles. A cached promise can retain the first caller's async context. */
+function loadHbSubset(): HbSubsetExports | Promise<HbSubsetExports> {
+  subsetModule ??= instantiate().then(
+    (hb) => {
+      subsetModule = hb;
+      return hb;
+    },
+    (error: unknown) => {
+      subsetModule = undefined;
+      throw error;
+    },
+  );
+  return subsetModule;
 }
 
 function addAll(hb: HbSubsetExports, set: number, values: Iterable<number>): void {
