@@ -8,7 +8,7 @@ import { assertMergeInput, mergeWithDiagnostics } from "../merge";
 import type { Optimization } from "../optimization";
 import type { CoverageReport, FontWarning, SubsetOption } from "../types";
 import { hbSubset, SubsetFlag } from "./hb-subset";
-import { kernLossWarnings } from "./kerning";
+import { fallbackGlyphLimit, kernLossWarnings } from "./kerning";
 import { loadSource, type OpenedInput, readInput, type SourceFont } from "./source";
 
 type Sequence = readonly [base: number, selector: number];
@@ -25,6 +25,7 @@ export interface SubsetSource extends SourceFont {
   readonly sequences?: readonly Sequence[];
   readonly mergeWarnings?: readonly FontWarning[];
   readonly donorGpos?: boolean;
+  readonly kernLimit?: number;
 }
 
 /** A selector need not have its own nominal glyph. Check only pairs requested together. */
@@ -282,11 +283,9 @@ async function mergeSelection(
     // The merger removes donor instructions itself.
     flags: glyphNames ? SubsetFlag.GLYPH_NAMES : 0,
   });
-  const { base, warnings } = await preparePrimary(
-    primary.content,
-    primaryPoints,
-    dropTables.includes("kern"),
-  );
+  const dropKern = dropTables.includes("kern");
+  const { base, warnings } = await preparePrimary(primary.content, primaryPoints, dropKern);
+  const kernLimit = dropKern || !primary.inputTables.kern ? 0 : fallbackGlyphLimit(primary.content);
   const { content, kernLoss } = await mergeWithDiagnostics(base, reduced, {
     glyphNames,
     codePoints: extra,
@@ -294,6 +293,7 @@ async function mergeSelection(
   return {
     ...primary,
     content,
+    kernLimit,
     donorGpos: !Object.hasOwn(primary.inputTables, "GPOS") && Boolean(sfntTable(content, "GPOS")),
     mergeWarnings: kernLoss ? kernLossWarnings(kernLoss) : warnings,
   };

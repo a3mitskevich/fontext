@@ -187,6 +187,8 @@ export interface SubsetSettings {
   readonly optimization: Optimization;
   /** A donor introduced GPOS into a primary that relied on fallback positioning. */
   readonly donorGpos?: boolean;
+  /** A merge drops kerx and adds glyphs, so determine the legacy fallback limit before merging. */
+  readonly kernLimit?: number;
   readonly safariFix?: boolean;
   readonly transform?: FontTransform;
   /** The script of the chunk being built, handed to the transform; undefined for the whole font. */
@@ -202,7 +204,7 @@ export interface SubsetSettings {
 export async function subsetToTtf(
   content: Buffer,
   selection: SubsetSelection,
-  { optimization, safariFix = false, transform, script, axes, donorGpos }: SubsetSettings,
+  { optimization, safariFix, transform, script, axes, donorGpos, kernLimit }: SubsetSettings,
 ): Promise<SubsetTtf> {
   const source = await toSfnt(content, decodeWoff2);
   const output = subsetOutputOf(optimization, isPinnedInstance(source, axes));
@@ -226,7 +228,7 @@ export async function subsetToTtf(
   // HarfBuzz drops the legacy kern table; it is put back unless the options drop it
   const { font, warnings } = optimization.dropTables.includes("kern")
     ? { font: subset, warnings: [] }
-    : await restoreKerning(source, subset, selection);
+    : await restoreKerning(source, subset, selection, kernLimit);
   const { rename } = optimization;
   const positioned = donorGpos ? omitEmptyGpos(font) : font;
   const renamed = rename ? renameFont(positioned, source, rename, axes) : positioned;
