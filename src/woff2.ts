@@ -1,11 +1,12 @@
 import { promisify } from "node:util";
 import { brotliCompress } from "node:zlib";
-import { compress, decompress } from "wawoff2";
 import { createReader, MalformedFontError } from "./font/reader";
 import { readSfnt, tagNumber, withTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 
-type Woff2Codec = (data: Uint8Array) => Promise<Uint8Array>;
+// The queue needs only a completion signal.
+// Forwarding a fulfilled result would keep the last compressed and decompressed fonts alive.
+const settled = () => {};
 
 /**
  * The wawoff2 package returns a view of its WebAssembly memory, which the next call of the same
@@ -14,16 +15,19 @@ type Woff2Codec = (data: Uint8Array) => Promise<Uint8Array>;
  * Compress and decompress are separate WebAssembly modules with memories of their own, so each
  * has a queue of its own; a failed call does not hold up the calls queued after it.
  */
-function oneAtATime(codec: Woff2Codec): (data: Uint8Array) => Promise<Buffer> {
-  let last: Promise<unknown> = Promise.resolve();
+function oneAtATime(codec: "compress" | "decompress"): (data: Uint8Array) => Promise<Buffer> {
+  let last = Promise.resolve();
   return (data) => {
-    const result = last.then(async () => Buffer.from(await codec(data)));
-    last = result.catch(() => null);
+    const result = last.then(async () => {
+      const codecs = await import("wawoff2");
+      return Buffer.from(await codecs[codec](data));
+    });
+    last = result.then(settled, settled);
     return result;
   };
 }
 
-const compressWoff2 = oneAtATime(compress);
+const compressWoff2 = oneAtATime("compress");
 const brotli = promisify(brotliCompress);
 const padded = (length: number): number => Math.ceil(length / 4) * 4;
 
@@ -147,4 +151,4 @@ export function encodeWoff2(data: Uint8Array): Promise<Buffer> {
 }
 
 /** WOFF2 to TrueType or OpenType, through wawoff2. */
-export const decodeWoff2 = oneAtATime(decompress);
+export const decodeWoff2 = oneAtATime("decompress");
