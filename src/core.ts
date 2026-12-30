@@ -118,7 +118,8 @@ export const isVariationSelector = (codePoint: number) =>
   /^\p{Variation_Selector}$/u.test(String.fromCodePoint(codePoint));
 
 // Control characters (line feed, tab) and default ignorable ones (ZWJ, variation selectors)
-const CONTROL_OR_IGNORABLE = /^[\p{Cc}\p{Default_Ignorable_Code_Point}]$/u;
+export const isControlOrIgnorable = (cp: number) =>
+  /^[\p{Cc}\p{Default_Ignorable_Code_Point}]$/u.test(String.fromCodePoint(cp));
 
 /** Throws on options of findMissingCodePoints of the wrong shape. */
 export function assertMissingCodePointsOptions(options: unknown): void {
@@ -150,7 +151,7 @@ export function missingFromSelection(
   return [...codePoints].filter(
     (codePoint) =>
       (font.glyphForCodePoint(codePoint) ?? NOTDEF) === NOTDEF &&
-      !(ignoreControls && CONTROL_OR_IGNORABLE.test(String.fromCodePoint(codePoint))),
+      !(ignoreControls && isControlOrIgnorable(codePoint)),
   );
 }
 

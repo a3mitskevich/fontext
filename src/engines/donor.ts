@@ -1,4 +1,4 @@
-import { isVariationSelector } from "../core";
+import { isControlOrIgnorable, isVariationSelector } from "../core";
 import type { OpenedFont } from "../font/font";
 import { createFont } from "../glyphs";
 import { MalformedFontError } from "../font/reader";
@@ -59,18 +59,19 @@ async function formedLigatures(
   source: SourceFont,
   original: OpenedFont,
   inputs: Set<number>,
-  primary?: OpenedFont,
-  excluded?: (cp: number) => boolean,
+  donor?: { primary: OpenedFont; excluded?: (cp: number) => boolean; selectors: number[] },
 ): Promise<Set<string>> {
   const result = new Set<string>();
   if (texts.length === 0) {
     return result;
   }
   const font = Object.keys(source.axes).length > 0 ? await createFont(source.content) : original;
+  const excluded = donor?.excluded;
+  let restricted: OpenedFont | undefined;
   const intermediate = (cp: number) => !requestedPoints.has(cp) && original.glyphForCodePoint(cp);
   // A decomposition can cross the font boundary even if the literal text is one code point.
   const supplies = (cp: number) =>
-    owned.has(cp) || (intermediate(cp) && !primary?.glyphForCodePoint(cp));
+    owned.has(cp) || (intermediate(cp) && !donor?.primary.glyphForCodePoint(cp));
   for (const text of texts) {
     const own = [...text].every((char, index, chars) => {
       const cp = Number(char.codePointAt(0));
@@ -81,14 +82,27 @@ async function formedLigatures(
           original.variationGlyph(Number(chars[index - 1].codePointAt(0)), cp))
       );
     });
-    const trace = font.traceLigature(text);
-    // A requested intermediate such as Á can be excluded even when A and the mark are allowed.
-    // The full donor then shapes a ligature the permitted subset cannot promise.
-    const blocked =
-      excluded && [...trace.inputs].some((cp) => excluded(cp) && !isVariationSelector(cp));
+    let trace = (restricted ?? font).traceLigature(text);
+    // Without Ǻ the same text can still compose to Å and then use a GSUB substitution.
+    // Retry once with the excluded mappings removed, keeping all other normalization paths.
+    if (
+      !restricted &&
+      excluded &&
+      [...trace.inputs].some((cp) => excluded(cp) && !isVariationSelector(cp))
+    ) {
+      const unicodes = font.codePoints.filter((cp) => !excluded(cp));
+      unicodes.push(...donor.selectors);
+      const reduced = await hbSubset(source.content, {
+        keepEverything: true,
+        unicodes,
+        glyphs: [],
+      });
+      restricted = await createFont(reduced);
+      trace = restricted.traceLigature(text);
+    }
     const normalized =
       trace.formed && trace.normalized.length > 0 && trace.normalized.every(supplies);
-    if (!blocked && (own || normalized)) {
+    if (own || normalized) {
       if (trace.formed) {
         result.add(text);
       }
@@ -140,15 +154,17 @@ async function selectCoverage(
   const available = new Set<number>();
   const extra = new Set<number>();
   const allowed = donor?.characters === undefined ? undefined : new Set(donor.characters);
+  const gap = (cp: number) => !available.has(cp) && !(ignoreControls && isControlOrIgnorable(cp));
   const excluded = allowed
-    ? (cp: number) => points.has(cp) && !available.has(cp) && !allowed.has(String.fromCodePoint(cp))
+    ? (cp: number) => points.has(cp) && gap(cp) && !allowed.has(String.fromCodePoint(cp))
     : undefined;
-  // Match findMissingCodePoints. An ignored control mapped by the primary is still kept.
-  const ignored = (cp: number) =>
-    ignoreControls && /^[\p{Cc}\p{Default_Ignorable_Code_Point}]$/u.test(String.fromCodePoint(cp));
-  const eligible = (cp: number) => !available.has(cp) && !ignored(cp) && !excluded?.(cp);
+  const eligible = (cp: number) => gap(cp) && !excluded?.(cp);
+  const selectors: number[] = [];
   let second: { input: Buffer; font: OpenedFont } | undefined;
   for (const cp of points) {
+    if (donor && isVariationSelector(cp)) {
+      selectors.push(cp);
+    }
     if (first.glyphForCodePoint(cp)) {
       available.add(cp);
       report?.fromPrimary.push(cp);
@@ -164,11 +180,11 @@ async function selectCoverage(
       } else {
         report?.missing.push(cp);
       }
-    } else if (report && !ignored(cp)) {
+    } else if (report && excluded?.(cp)) {
       report.excluded.push(cp);
     }
   }
-  return { available, extra, second, eligible, excluded, coverage: report };
+  return { available, extra, second, eligible, excluded, selectors, coverage: report };
 }
 
 /** Plan ownership separately from the additional mappings needed internally for shaping. */
@@ -180,11 +196,8 @@ export async function addDonor(
 ): Promise<SubsetSource> {
   const { donor, characters = "", ligatures = [] } = option;
   const first = await createFont(primary.input);
-  const { available, extra, second, eligible, excluded, coverage } = await selectCoverage(
-    first,
-    points,
-    option,
-  );
+  const plan = await selectCoverage(first, points, option);
+  const { available, extra, second, eligible, excluded, selectors, coverage } = plan;
   const source = { ...primary, available, excluded, coverage };
   // Preserve the original no-merge checks when neither new option was requested.
   const checkLayout = coverage || excluded;
@@ -204,18 +217,12 @@ export async function addDonor(
   const candidates = ligatures.filter(
     (text) => !formed.has(text) && [...text].some((char) => eligible(Number(char.codePointAt(0)))),
   );
-  const added = await formedLigatures(
-    candidates,
-    extra,
-    points,
-    supplement,
-    second.font,
-    inputs,
-    first,
+  const added = await formedLigatures(candidates, extra, points, supplement, second.font, inputs, {
+    primary: first,
     excluded,
-  );
+    selectors,
+  });
   // Only requested nominal mappings are mandatory after transform.
-  // Use intermediate mappings and selectors while shaping the requested text.
   const primaryPoints = new Set(available);
   for (const cp of extra) {
     available.add(cp);
@@ -233,12 +240,8 @@ export async function addDonor(
     return checkLayout ? { ...source, formed, sequences } : source;
   }
   // HarfBuzz needs both members of a variation sequence to retain its format 14 mapping.
-  const selectors: number[] = [];
-  for (const cp of points) {
-    if (isVariationSelector(cp)) {
-      selectors.push(cp);
-      primaryPoints.add(cp);
-    }
+  for (const cp of selectors) {
+    primaryPoints.add(cp);
   }
   return mergeSelection(
     { ...source, formed: new Set([...formed, ...added]), sequences },

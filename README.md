@@ -642,12 +642,14 @@ at most once. Leave reporting off for large ranges if you don't need the lists.
 | `excluded` | Missing from the primary and outside `donor.characters`. The donor may or may not have a glyph. |
 
 With `ignoreControls: true`, unmapped controls and default ignorables (including variation
-selectors) skip both lookup and reporting. Mapped primary characters stay. By default an
+selectors) skip donor lookup and reporting. A transform may map them even with an empty
+donor list. Mapped primary characters stay. By default an
 unmapped selector can appear in `missing` or `excluded` even when its variation sequence
 works. The report describes input mappings. A ligature can form without a separate glyph
 for every letter, and internal components and normalization steps can survive without being
 requested. If you also request a normalization step and exclude it from the donor, that
-mapping stays out and a ligature that needs it may no longer form.
+mapping stays out. Fontext keeps any remaining composition steps and checks ligatures that
+still form through other substitutions.
 
 - `missing-characters` warns only about unmapped `characters`, skipping intentional exclusions
   and default ignorables. With `split: "scripts"`, coverage and this warning belong to the
