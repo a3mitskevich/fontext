@@ -39,6 +39,10 @@
       "types": "./dist/browser.d.ts",
       "default": "./dist/browser.js"
     },
+    "./cache": {
+      "types": "./dist/cache.d.ts",
+      "default": "./dist/cache.js"
+    },
     "./package.json": "./package.json",
     "./vite": {
       "types": "./dist/vite.d.ts",

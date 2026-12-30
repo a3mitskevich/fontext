@@ -28,13 +28,16 @@ afterEach(() => {
 
 describe("watch command", () => {
   it("watches the font and scanned files and reports the new selection as JSON", async () => {
-    await watch("--json");
+    await watch("--json", "--cache");
     const [paths, run] = vi.mocked(watchInputs).mock.calls[0];
     expect(paths).toStrictEqual([input, file("view.txt")]);
     fs.writeFileSync(file("view.txt"), '"home" "add"');
     await run();
+    fs.writeFileSync(file("view.txt"), '"home"');
+    await run();
     const counts = vi.mocked(console.log).mock.calls.map(([json]) => JSON.parse(json).glyphs);
-    expect(counts).toStrictEqual([1, 2]);
+    expect(counts).toStrictEqual([1, 2, 1]);
+    expect(fs.readdirSync(file(".cache/fontext-v1"))).toHaveLength(2);
   });
 
   it("announces each rebuild and reports errors in text mode", async () => {

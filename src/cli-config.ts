@@ -28,6 +28,7 @@ export interface ConfigEntry
 
 interface ConfigFile extends ConfigEntry {
   batch?: ConfigEntry[];
+  cacheDir?: string;
 }
 
 export function findConfig(dir = process.cwd()): ConfigFile | null {
@@ -118,7 +119,6 @@ export function resolveEntry(entry: ConfigEntry, values: Flags, cliOverrides = t
     formats = entry.formats as Formats[];
   }
   const safariFix = (cliOverrides && values["safari-fix"]) || (entry.safariFix ?? false);
-  const silent = (cliOverrides && values.silent) || (entry.silent ?? false);
   const optimization = resolveOptimizationOptions(entry, values, cliOverrides);
   const split = resolveSplit(entry.split, values.split, cliOverrides);
   const ignoreControls =
@@ -154,7 +154,6 @@ export function resolveEntry(entry: ConfigEntry, values: Flags, cliOverrides = t
       engine,
       formats,
       safariFix,
-      silent,
       ...optimization,
       split,
     },

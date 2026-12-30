@@ -76,6 +76,9 @@ npx fontext -i material-icons.woff2 -n my-icons -l home,search,menu -f woff2,ttf
 | `--sprite`, `--glyphs`              | Write an SVG sprite or a directory of individual SVGs            |
 | `--safari-fix`                      | Patch OS/2 and hhea vertical metrics                             |
 | `--dry-run`                         | Preview files and sizes without writing them                     |
+| `--cache`                           | Reuse results across runs in `.cache` or the configured directory |
+| `--cache-dir <dir>`                 | Enable the [disk cache](#disk-cache) in a trusted directory       |
+| `--no-cache`                        | Skip cache reads and writes for this run                         |
 | `-s, --silent`, `-j, --json`        | Suppress output or print a JSON report                           |
 | `--watch`                           | Rebuild one job on font or matched source file edits             |
 | `--init`                            | Create `.fontextrc.json` interactively                           |
@@ -307,6 +310,41 @@ Use `<i class="icon-menu" aria-hidden="true"></i>` for a decorative icon. Produc
 font assets and resolve the CSS URLs against Vite's `base`. The dev server embeds the font and updates
 the stylesheet on font changes and edits, creation or removal of matching sources. The default format
 is WOFF2. To use several fonts, give each plugin a distinct `moduleId` ending in `.css` and import each one.
+
+## Disk cache
+
+Caching is off by default. For repeated builds, pass `--cache` or set a top-level
+`"cacheDir": ".cache"` in `.fontextrc.json`. The directory applies to every batch job and
+`--watch`. Use `--cache-dir <dir>` to override it. Both `--dry-run` and `--no-cache` bypass the cache.
+
+```bash
+npx fontext -i labels.ttf -n score --engine subset -c "Score 0123456789" -f woff2 --cache
+```
+
+In Vite, add `cacheDir: ".cache"` to the `fontext({...})` plugin options. Vite resolves it from
+the project root. The CLI and Node resolve it from the working directory. Scans still run on
+each build to pick up the current icons, and output files are written even on a cache hit.
+
+In Node, `fontext/cache` provides the same `extract`, `mergeFonts` and `findMissingCodePoints`
+signatures and results as `fontext`. Calls with a `transform` callback always run in full.
+
+```javascript
+import { readFile } from "node:fs/promises";
+import { createFontCache } from "fontext/cache";
+
+const cache = createFontCache(".cache");
+const font = await readFile("labels.ttf");
+const missing = await cache.findMissingCodePoints(font, "Score 0123456789");
+```
+
+Use a trusted local directory outside version control. Each distinct request stores one file
+under `fontext-v1/`, including all requested formats, metadata and script chunks. Font and donor
+bytes, options, the fontext build, Node and codec versions determine the key. Unreadable or
+damaged entries are rebuilt. If the cache cannot be written, the operation still returns its result.
+
+There is no size limit or automatic eviction. Old entries remain after input changes and upgrades.
+To clear the cache, delete only the `fontext-v1` subdirectory (for example, `.cache/fontext-v1`).
+Fontext recreates it on the next successful write.
 
 ## API
 

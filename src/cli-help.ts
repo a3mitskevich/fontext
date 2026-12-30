@@ -18,6 +18,9 @@ ${c.bold}Common Options:${c.reset}
       ${c.cyan}--engine${c.reset} <type>        Engine: ${c.dim}icon${c.reset} ${c.dim}(default)${c.reset} | ${c.dim}subset${c.reset} | ${c.dim}convert${c.reset}
       ${c.cyan}--safari-fix${c.reset}            Fix OS/2 and hhea tables for Safari compatibility
       ${c.cyan}--dry-run${c.reset}              Run without writing files ${c.dim}(preview output only)${c.reset}
+      ${c.cyan}--cache${c.reset}                Reuse results in .cache or the configured directory (off by default)
+      ${c.cyan}--cache-dir${c.reset} <dir>      Enable the disk cache in a trusted directory for all jobs
+      ${c.cyan}--no-cache${c.reset}             Skip cache reads and writes, as with --dry-run
   ${c.cyan}-s${c.reset}, ${c.cyan}--silent${c.reset}              Suppress progress and summaries ${c.dim}(--json takes priority)${c.reset}
   ${c.cyan}-j${c.reset}, ${c.cyan}--json${c.reset}                Output result as JSON ${c.dim}(for CI/scripts)${c.reset}
       ${c.cyan}--watch${c.reset}               Watch the font and matched sources for changes
@@ -89,6 +92,8 @@ ${c.bold}Config file:${c.reset}
   --input skips the batch and runs a single job.
   Use --dry-run or top-level "dryRun" to preview every job.
   Per-entry "dryRun" and "silent" are ignored. Files may be overwritten.
+  Top-level "cacheDir" enables caching across runs. --cache-dir overrides it.
+  To clear the cache, delete the fontext-v1 subdirectory inside it.
   ${c.dim}{ "output": "./fonts", "formats": ["woff2"],${c.reset}
   ${c.dim}  "batch": [${c.reset}
   ${c.dim}    { "input": "icons.woff2", "fontName": "icons", "ligatures": ["home"] },${c.reset}
