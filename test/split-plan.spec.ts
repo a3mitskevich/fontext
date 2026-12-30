@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { MinifyOption } from "../src";
 import { planChunks } from "../src/engines/split";
+import { openFont } from "../src/font/font";
 import { extract, scriptsFont, ttfOriginalFont } from "./setup";
 
 const codePointsOf = (text: string): number[] => [...text].map((char) => char.codePointAt(0) ?? 0);
@@ -16,6 +17,16 @@ const plansOf = (characters: string, ligatures?: string[]) =>
   ]);
 
 describe("planChunks", () => {
+  it("avoids layout and reverse cmap lookups for mapped letters", async () => {
+    const font = await openFont(scriptsFont);
+    const layout = vi.spyOn(font, "layoutGlyphs");
+    const aliases = vi.spyOn(font, "stringsForGlyph");
+    planChunks({ codePoints: [], ligatures: ["fi", "ΑΩ", "1."] }, font);
+    expect(layout).not.toHaveBeenCalled();
+    planChunks({ codePoints: [], ligatures: ["لا"] }, font);
+    expect(aliases).not.toHaveBeenCalled();
+  });
+
   it("should give every chunk the Common and Inherited code points, in order of each script's first code point", () => {
     expect(plansOf("Жa, 1Ωb\u0301\uE000")).toStrictEqual([
       ["latin", " ,1ab\u0301", []],
