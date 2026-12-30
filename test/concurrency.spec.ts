@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { compress } from "wawoff2";
 import type { ExtractedResult, MinifyOption } from "../src";
 import { createFont } from "../src/glyphs";
+import { encodeWoff2 } from "../src/woff2";
 import {
   cffFont,
   extract,
@@ -77,6 +78,18 @@ describe("concurrent calls", () => {
     const together = await extractAtOnce(calls);
 
     expect(together.map((result) => result.ttf)).toStrictEqual(alone.map((result) => result.ttf));
+  });
+
+  it("should keep encoding after a WOFF2 compression fails", async () => {
+    const [failed, encoded] = await Promise.allSettled([
+      encodeWoff2(Buffer.of(0)),
+      encodeWoff2(multiLookupFont),
+    ]);
+    expect(failed).toMatchObject({ status: "rejected" });
+    expect(encoded).toMatchObject({
+      status: "fulfilled",
+      value: await encodeWoff2(multiLookupFont),
+    });
   });
 
   it("should keep decoding after a WOFF2 input fails to decode", async () => {
