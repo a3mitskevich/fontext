@@ -72,6 +72,27 @@ describe("resolveOptimization", () => {
     });
   });
 
+  it("should resolve geometry to outlines without layout unless overridden", () => {
+    const geometry: SubsetOption = { ...subset, preset: "geometry" };
+    const dropTables = ["GSUB", "GPOS", "GDEF", "kern"];
+    expect(resolveOptimization(geometry)).toStrictEqual(
+      resolveOptimization({ ...subset, preset: "outline-render", layoutFeatures: [], dropTables }),
+    );
+    expect(resolveOptimization({ ...geometry, layoutFeatures: [] }).dropTables).toEqual(dropTables);
+    const features: SubsetOption["layoutFeatures"][] = ["default", "all", ["liga"]];
+    for (const layoutFeatures of features) {
+      expect(resolveOptimization({ ...geometry, layoutFeatures })).toMatchObject({
+        layoutFeatures,
+        dropTables: [],
+      });
+    }
+    expect(resolveOptimization({ ...geometry, dropTables: [] })).toMatchObject({
+      layoutFeatures: [],
+      dropTables: [],
+    });
+    expect(resolveOptimization({ ...geometry, dropTables: ["meta"] }).dropTables).toEqual(["meta"]);
+  });
+
   it("should let explicit options override the preset", () => {
     const outlines: SubsetOption = {
       ...subset,
@@ -168,9 +189,10 @@ describe("optimization option validation", () => {
     [
       "an unknown preset",
       { preset: "web" },
-      'Invalid preset: "web". Valid presets: web-font, outline-render',
+      'Invalid preset: "web". Valid presets: web-font, outline-render, geometry',
     ],
     ["a preset that is not a string", { preset: 1 }, "Invalid preset: 1"],
+    ["an array as a preset", { preset: ["geometry"] }, "Invalid preset"],
     ["a preset named after an object property", { preset: "toString" }, "Invalid preset"],
     ["hinting that is not a boolean", { hinting: "no" }, "hinting must be a boolean"],
     ["glyphNames that is not a boolean", { glyphNames: 1 }, "glyphNames must be a boolean"],
@@ -263,6 +285,8 @@ describe("optimization option validation", () => {
   });
 
   it.each([
+    ["icon", ttfOriginalFont, { ...icon, preset: "geometry" }, "requires the subset engine"],
+    ["convert", textFont, { ...convert, preset: "geometry" }, "requires the subset engine"],
     ["subset", textFont, { engine: "subset", characters: "abc", hinting: 0 }, "hinting"],
     ["icon", ttfOriginalFont, { ligatures: ["home"], layoutFeatures: "some" }, "layoutFeatures"],
     ["convert", textFont, { engine: "convert", nameIds: [70_000] }, "Invalid name id(s): 70000"],

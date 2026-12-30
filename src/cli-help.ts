@@ -28,7 +28,10 @@ ${c.bold}Optimization:${c.reset}
       ${c.cyan}--types${c.reset}               Write an IconName union (.d.ts)
       ${c.cyan}--sprite${c.reset}, ${c.cyan}--glyphs${c.reset}   Write an SVG sprite or individual glyph files
       ${c.cyan}--preset${c.reset} <name>        ${c.dim}web-font${c.reset} (hinting kept, CFF desubroutinized) | ${c.dim}outline-render${c.reset} (no hinting)
-                              ${c.dim}Both keep the default layout features and name ids 1,2,4,6; flags below override${c.reset}
+                              Both keep the default layout features.
+                              ${c.dim}geometry${c.reset} (subset only, simple outlines without hinting or layout)
+                              Drops GSUB, GPOS, GDEF and kern unless layout features are requested.
+                              All keep name ids 1,2,4,6. Flags below override preset defaults.
       ${c.cyan}--no-hinting${c.reset}          Drop TrueType hinting ${c.dim}(--hinting keeps it; subset and convert engines)${c.reset}
       ${c.cyan}--layout-features${c.reset} <v>  Layout features to keep: ${c.dim}all${c.reset} | ${c.dim}default${c.reset} | ${c.dim}tag,tag${c.reset} ${c.dim}(subset and convert engines)${c.reset}
       ${c.cyan}--name-ids${c.reset} <list>      Name ids to keep ${c.dim}(e.g. 1,2,4)${c.reset}
@@ -90,7 +93,7 @@ ${c.bold}Examples:${c.reset}
   ${c.dim}$${c.reset} fontext -i Roboto.ttf -n roboto-latin --engine subset -c "ABCabc" -f woff2
   ${c.dim}$${c.reset} fontext -i Roboto.ttf -n roboto-cyrillic --engine subset -u U+0400-U+04FF -f woff2
   ${c.dim}$${c.reset} fontext -i Roboto.ttf -n roboto --engine convert -f woff2,ttf
-  ${c.dim}$${c.reset} fontext -i Roboto.ttf -n roboto-3d --engine subset -c "ABCabc" --preset outline-render -f ttf
+  ${c.dim}$${c.reset} fontext -i Roboto.ttf -n roboto-3d --engine subset -c "ABCabc" --preset geometry -f ttf
   ${c.dim}$${c.reset} fontext ${c.dim}# uses .fontextrc.json${c.reset}
 `);
 }

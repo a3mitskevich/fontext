@@ -39,6 +39,8 @@ both:
   rasterize or for runtimes that draw the outlines themselves. The report lists the size of every table (see [Presets and optimization options](#presets-and-optimization-options))
 - **Variable fonts** — pin or narrow axes such as `wght` and name the instance after its weight (see
   [Variable fonts](#variable-fonts))
+- **Static geometry** — use `preset: "geometry"` with `subset` for renderers that place outlines
+  by advance width alone
 - **[Combine TrueType fonts](#combining-truetype-fonts)** — merge two fonts in order, or fill gaps
   in a subset from a donor font
 - **Coverage** — find the characters of a text a font lacks before subsetting it, and a warning when a subset misses
@@ -81,7 +83,7 @@ npx fontext -i material-icons.woff2 -n my-icons -l home,search,menu -f woff2,ttf
 | `-u, --unicode-ranges`              | Comma-separated unicode ranges (e.g. `U+E000-U+E100`)            |
 | `-f, --formats`                     | Defaults to `ttf,woff,woff2` for `subset` and all five otherwise |
 | `-o, --output`                      | Output directory (default: `.`)                                  |
-| `--preset`                          | `web-font` or `outline-render`                                   |
+| `--preset`                          | `web-font`, `outline-render` or `geometry` (subset only)         |
 | `--no-hinting`                      | Drop TrueType hinting and `gasp` (`--hinting` keeps them)        |
 | `--layout-features`                 | `all`, `default` or tags: `liga,kern`                            |
 | `--name-ids`                        | Name ids to keep: `1,2,4`                                        |
@@ -243,7 +245,7 @@ is WOFF2. To use several fonts, give each plugin a distinct `moduleId` ending in
 | `engine`         | `Engine`         | `'icon'`               | `'icon'` for ligature fonts, `'subset'` for text fonts (preserves kerning), `'convert'` to change format only                                                          |
 | `formats`        | `Formats[]`      | all formats            | Output formats: `'svg'`, `'ttf'`, `'woff'`, `'woff2'`, `'eot'`; the subset engine defaults to TTF, WOFF and WOFF2                                                      |
 | `safariFix`      | `boolean`        | `false`                | Patch OS/2 and hhea metrics for Safari                                                                                                                                 |
-| `preset`         | `Preset`         | —                      | `'web-font'` or `'outline-render'`, see [Presets and optimization options](#presets-and-optimization-options)                                                          |
+| `preset`         | `Preset`         | —                      | `'web-font'`, `'outline-render'` or `'geometry'` (subset only), see [Presets and optimization options](#presets-and-optimization-options)                               |
 | `hinting`        | `boolean`        | `true`                 | Keep TrueType hinting and `gasp` — subset and convert engines                                                                                                          |
 | `layoutFeatures` | `LayoutFeatures` | `'all'`                | `'all'`, `'default'` (HarfBuzz's default set) or feature tags — subset and convert engines                                                                             |
 | `nameIds`        | `number[]`       | 0–6 (icon: 1, 2, 4, 6) | Name ids to keep                                                                                                                                                       |
@@ -388,21 +390,33 @@ Use `subset` to keep source layout and variable axes. The last command pins the 
 
 ### Presets and optimization options
 
-A font is either rasterized by the system, as browsers do, or drawn by a runtime from its outlines as vector paths,
-SDF or PDF, with HarfBuzz shaping: canvas and WebGL text (three.js `TTFLoader`, opentype.js, troika-three-text),
-animation runtimes such as Rive, PDF generators. Outline renderers use no hinting. `preset` picks defaults for
-either:
+Choose a preset by how the renderer positions glyphs. With `engine: "subset"` and the
+`characters` you need, try these settings.
+
+- For Rive text with shaping, use `preset: "outline-render", formats: ["ttf"]`.
+- For PixiJS `Text` using browser fonts, use `preset: "web-font", formats: ["woff2"]`.
+- For simple labels built with Three.js `TTFLoader` and `TextGeometry`, use
+  `preset: "geometry", formats: ["ttf"]` when each character needs only its outline and advance.
+
+Keep layout for complex scripts, joining, mark placement, ligatures and kerning. This also applies
+to 3D text that uses a shaper such as HarfBuzz. A complete character set alone cannot ensure correct shaping.
 
 | `preset`           | Hinting             | Layout features  | Name ids               | CFF             | `.notdef` outline |
 | ------------------ | ------------------- | ---------------- | ---------------------- | --------------- | ----------------- |
 | none               | kept                | all              | 0–6 (icon: 1, 2, 4, 6) | kept as is      | emptied           |
 | `'web-font'`       | kept                | HarfBuzz default | 1, 2, 4, 6             | desubroutinized | emptied           |
 | `'outline-render'` | dropped, `gasp` too | HarfBuzz default | 1, 2, 4, 6             | kept as is      | kept              |
+| `'geometry'`       | dropped, `gasp` too | none             | 1, 2, 4, 6             | kept as is      | kept              |
 
-A preset doesn't choose the formats: pair it with `formats`, e.g. `['woff2']` for the web and `['ttf']` for most
-outline renderers (troika reads no WOFF2, Rive only TTF and OTF). Explicit options override the preset. Without a
-preset and these options the output is what it was before they existed. Every preset keeps the legacy `kern` pairs
-and the layout tables that shape text, `GSUB`, `GPOS` and `GDEF`.
+Presets leave `formats` and `axes` unchanged. For a static instance of a variable font, pin every
+axis, e.g. `axes: { wght: 700, "*": "default" }`. Pin a variable donor separately with `donor.axes`.
+
+**Geometry** requires the subset engine. It applies `outline-render` with `layoutFeatures: []`
+and `dropTables: ["GSUB", "GPOS", "GDEF", "kern"]`. Explicit options take priority.
+Setting `layoutFeatures` to `"default"`, `"all"` or a nonempty tag list cancels the automatic table
+drops. An explicit `dropTables` list, even `[]`, replaces the preset list and leaves the feature
+selection unchanged. If a requested `ligatures` entry forms in the source but loses its required
+substitution, extraction fails. Use `outline-render` to keep shaping.
 
 - **Hinting** is most of a hinted TrueType font: Latin and Cyrillic of Liberation Sans take 53 840 → 20 496 bytes as
   TTF (WOFF2 32 272 → 11 224), DejaVu 38 832 → 22 256. `hinting: false` drops `fpgm`, `prep`, `cvt `, `hdmx`,
@@ -431,16 +445,16 @@ and the layout tables that shape text, `GSUB`, `GPOS` and `GDEF`.
   | P052 Bold, Latin       | +5.3%   | −6.8% | −7.9% | −7.9%  |
   | Source Code Pro, whole | +44.7%  | +4.0% | −1.7% | −2.0%  |
 
-  So `web-font` desubroutinizes and `outline-render` doesn't; `desubroutinize` overrides either. TrueType outlines
-  don't change.
+  `web-font` inlines CFF subroutines. `outline-render` and `geometry` keep them. The `desubroutinize`
+  option overrides this choice. TrueType outlines stay the same.
 
 - **`.notdef`** is the glyph drawn for a character the font lacks. HarfBuzz empties its TrueType outline, which is
   fine in a browser (it draws the character with a fallback font) but leaves a blank where a runtime without fallback
-  fonts would draw the source's box. `notdefOutline: true` keeps it; `outline-render` does. CFF keeps it either
-  way.
+  fonts would draw the source's box. `outline-render` and `geometry` set `notdefOutline: true` to keep it.
+  CFF keeps it either way.
 
 - **Tables HarfBuzz drops**: `DSIG` (a signature can't match a changed font), `JSTF`, `LTSH`, `PCLT`, `kern` (fontext
-  puts its pairs back) and tables it doesn't know, such as `meta`. `keepTables` copies `meta` and `PCLT` from the
+  restores pairs by default) and tables it doesn't know, such as `meta`. `keepTables` copies `meta` and `PCLT` from the
   source, whose data refers to no glyph id, and keeps `gasp` without hinting. For unsplit binary `convert` you can also
   request `SVG`, `morx`, `kerx`, `EBDT` or `EBLC`. When present these tables require keeping **every** glyph
   at its original index, including unmapped glyphs. This can increase file size. `morx` brings along `feat`
@@ -454,7 +468,8 @@ with spaces, so `"cvt"` is the `cvt ` table. `dropTables` rejects the tables eve
 `CFF2`). Dropping `kern` also keeps the subset and convert engines from putting the legacy kern pairs back.
 `report.tables` shows what each option left: the size of every table and what was dropped.
 
-The subset and convert engines support the optimization options with the table restrictions above. The icon engine takes `preset`, `nameIds`,
+The subset and convert engines support the optimization options above, except that only subset accepts
+`geometry`. The icon engine takes `web-font` or `outline-render` as its preset and accepts `nameIds`,
 `dropTables`, `glyphNames`, `axes`, `rename` and `transform`; its font comes from SVG outlines, so it has no hinting,
 one `liga` feature that forms the icons and English names only: `hinting`, `layoutFeatures`, `nameLanguages`,
 `keepTables`, `desubroutinize` and `notdefOutline` are checked but ignored. The `svg` format is not affected by any of these options

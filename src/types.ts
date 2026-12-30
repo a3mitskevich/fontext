@@ -116,14 +116,14 @@ export interface GlyphMeta {
 export type Engine = "icon" | "subset" | "convert";
 
 /**
- * A named set of optimization options; explicit options override what it sets. `web-font`:
- * fonts the system rasterizes, e.g. in browsers, sent compressed: hinting kept, CFF
- * desubroutinized. `outline-render`: fonts whose outlines the runtime draws itself, as vector
- * paths, SDF or PDF, with HarfBuzz shaping: hinting and gasp dropped, CFF subroutines kept, so the
- * raw font stays small. Both keep HarfBuzz's default layout features and name ids 1, 2, 4 and 6.
- * Neither sets the formats.
+ * All presets keep name ids 1, 2, 4 and 6 and leave formats and axes to the caller.
+ * `web-font` keeps hinting and inlines CFF subroutines for compression. `outline-render`
+ * drops hinting and gasp and keeps CFF subroutines for raw fonts. Both use HarfBuzz's
+ * default layout features. `geometry` (subset only) uses the outline settings for simple
+ * shapes with no layout features and drops GSUB, GPOS, GDEF and kern. Requesting features
+ * disables those automatic drops. Explicit `dropTables` replaces the list.
  */
-export type Preset = "web-font" | "outline-render";
+export type Preset = "web-font" | "outline-render" | "geometry";
 
 /** Layout features to keep: every one, HarfBuzz's default set or these tags. */
 export type LayoutFeatures = "all" | "default" | string[];
@@ -241,7 +241,7 @@ interface SourceLayoutOption {
   /**
    * Keep the outline of .notdef, the box a renderer without fallback fonts draws for a character
    * the font lacks. HarfBuzz empties it in TrueType outlines by default (CFF keeps it); the
-   * outline-render preset keeps it.
+   * outline-render and geometry presets keep it.
    */
   notdefOutline?: boolean;
 }
