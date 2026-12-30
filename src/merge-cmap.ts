@@ -2,55 +2,13 @@ import type * as Builder from "ot-builder";
 import type { Ot } from "ot-builder";
 import { cmapFormats } from "./font/cmap";
 import type { Font } from "./font/font";
-import { emptyTruncatedTables, sfntTable, withTable } from "./font/sfnt";
+import { fullCmap, fullEncoding } from "./font/write-cmap";
+
+export { prepareSubsetCmap } from "./font/prepare";
 
 const BMP_END = 0xff_ff;
 const OS2_FIRST_CHAR_INDEX = 64;
 const OS2_UNICODE_RANGE_2 = 46;
-
-/** A format 12 group maps a consecutive run of code points to consecutive glyph IDs. */
-function fullEncoding(
-  points: readonly number[],
-  glyphFor: (cp: number) => number | undefined,
-): Buffer {
-  const data = Buffer.alloc(16 + 12 * points.length);
-  data.writeUInt16BE(12);
-  let length = 16;
-  let lastCode = -1;
-  let lastGlyph = -1;
-  for (const cp of points) {
-    const id = glyphFor(cp);
-    if (id) {
-      if (length === 16 || cp !== lastCode + 1 || id !== lastGlyph + 1) {
-        data.writeUInt32BE(cp, length);
-        data.writeUInt32BE(id, length + 8);
-        length += 12;
-      }
-      data.writeUInt32BE(cp, length - 8);
-      lastCode = cp;
-      lastGlyph = id;
-    }
-  }
-  data.writeUInt32BE(length, 4);
-  data.writeUInt32BE((length - 16) / 12, 12);
-  return data.subarray(0, length);
-}
-
-/** HarfBuzz subsetting can drop the entire nominal map for an unsupported encoding record.
- * Preserve the original glyph IDs and format 14 before any axis or glyph selection.
- */
-export function prepareSubsetCmap(sfnt: Uint8Array, font: Font): Uint8Array {
-  const data = sfntTable(sfnt, "cmap");
-  if (!data) {
-    return sfnt;
-  }
-  const { normalize, variants } = cmapFormats(data);
-  if (!normalize) {
-    return sfnt;
-  }
-  const full = fullEncoding(font.codePoints, font.glyphForCodePoint);
-  return withTable(emptyTruncatedTables(sfnt), "cmap", fullCmap(full, variants));
-}
 
 function mergedEncoding(font: Ot.Font, cmap: Ot.Cmap.Table): Buffer {
   const order = font.glyphs.decideOrder();
@@ -121,25 +79,6 @@ function fixLargeCmap(result: Ot.Sfnt, font: Ot.Font): void {
       : data.subarray(full, full + data.readUInt32BE(full + 4));
   const variants = vs === undefined ? undefined : data.subarray(vs, vs + data.readUInt32BE(vs + 2));
   result.tables.set("cmap", fullCmap(unicode, variants));
-}
-
-function fullCmap(unicode: Buffer, variants?: Uint8Array): Buffer {
-  const count = variants ? 3 : 2;
-  const directory = Buffer.alloc(4 + 8 * count);
-  directory.writeUInt16BE(count, 2);
-  // Unicode, full repertoire
-  directory.writeUInt16BE(4, 6);
-  directory.writeUInt32BE(directory.length, 8);
-  if (variants) {
-    // Unicode variation sequences
-    directory.writeUInt16BE(5, 14);
-    directory.writeUInt32BE(directory.length + unicode.length, 16);
-  }
-  // Windows, full repertoire
-  directory.writeUInt16BE(3, directory.length - 8);
-  directory.writeUInt16BE(10, directory.length - 6);
-  directory.writeUInt32BE(directory.length, directory.length - 4);
-  return Buffer.concat(variants ? [directory, unicode, variants] : [directory, unicode]);
 }
 
 /**

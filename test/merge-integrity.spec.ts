@@ -22,6 +22,17 @@ function changeOutput(change: (font: Ot.Font) => void): void {
 }
 
 describe("mergeFonts integrity checks", () => {
+  it("copies both inputs before awaiting the merge implementation", async () => {
+    const { mergeFonts } = await importFontext();
+    const first = Buffer.from(scriptsFont);
+    const second = Uint8Array.from(multiLookupFont);
+    const pending = mergeFonts(first, second);
+    first.fill(0);
+    second.fill(0);
+    const merged = await pending;
+    expect(merged).toEqual(await mergeFonts(scriptsFont, multiLookupFont));
+  });
+
   it("preserves existing fixed-pitch exceptions until a variant introduces another width", async () => {
     const { mergeFonts } = await importFontext();
     const font = FontIo.readFont(FontIo.readSfntOtf(scriptsFont), Ot.ListGlyphStoreFactory);
