@@ -2,7 +2,8 @@ import type { ExtractedResult, FontWarning, SubsetOption } from "../types";
 import type { Optimization } from "../optimization";
 import { createFont, findMetaByCodePoints, parseUnicodeRanges } from "../glyphs";
 import type { OpenedFont } from "../font/font";
-import { formsLigature, isVariationSelector, missingCodePoints } from "../core";
+import { isVariationSelector, missingCodePoints } from "../core";
+import { singleGlyph } from "./ligature-check";
 import { missingCharactersWarning } from "./missing-characters";
 import { unpinnedAxesWarning } from "./instance";
 import { addDonor, type SubsetSource } from "./donor";
@@ -35,9 +36,9 @@ function withLigatures(points: Set<number>, ligatures: readonly string[] = []) {
 }
 
 /** Check the final result too, after layout processing, the optional transform and each split. */
-function checkSelection(
+function checkMappings(
   selection: SubsetSelection,
-  { available, formed, sequences, excluded }: SubsetSource,
+  { available, sequences, excluded }: SubsetSource,
   result: OpenedFont,
   script?: string,
 ): void {
@@ -68,8 +69,19 @@ function checkSelection(
       );
     }
   }
-  for (const text of selection.ligatures ?? []) {
-    if (formed?.has(text) && !formsLigature(result, text)) {
+}
+
+function checkLigatures(
+  ligatures: readonly string[],
+  formed: SubsetSource["formed"],
+  result: OpenedFont,
+  selectorLigatures?: ReadonlyMap<string, ReadonlySet<number>>,
+): void {
+  for (const text of ligatures) {
+    // Compare selector offsets within the text. A transform may renumber glyphs.
+    const unused = selectorLigatures?.get(text);
+    const missing = (unused || formed?.has(text)) && !singleGlyph(result, text);
+    if (missing || (unused && !result.unusedSelectors(text).isSubsetOf(unused))) {
       throw new Error(`The subset lost the requested ligature ${JSON.stringify(text)}`);
     }
   }
@@ -85,7 +97,7 @@ async function buildSubset(
 ): Promise<BuiltFont> {
   const { formats } = optimization;
   const { safariFix, transform } = option;
-  const { ttf, warnings } = await subsetToTtf(source.content, selection, {
+  const { ttf, warnings, selectorLigatures } = await subsetToTtf(source.content, selection, {
     optimization,
     safariFix,
     transform,
@@ -95,7 +107,10 @@ async function buildSubset(
   });
   const fonts = await encodeFromTtf(ttf, formats);
   const subsetted = await createFont(ttf);
-  checkSelection(selection, source, subsetted, script);
+  checkMappings(selection, source, subsetted, script);
+  if (selection.ligatures?.length && (source.formed || selectorLigatures)) {
+    checkLigatures(selection.ligatures, source.formed, subsetted, selectorLigatures);
+  }
   return {
     result: {
       ...fonts,

@@ -2,6 +2,7 @@ import type * as HarfBuzzModule from "harfbuzzjs";
 import { cmapFormats, reverseCmap } from "./cmap";
 import { compositionSteps } from "./composition";
 import { readLigatures, type LigatureRecord } from "./gsub";
+import { singleVisibleGlyph, unusedSelectors } from "./selectors";
 import { toSvgPath } from "./outline";
 import { copyTable, modifiedTime, nonEmptyTable, verticalAdvance } from "./tables";
 
@@ -58,6 +59,8 @@ export interface Font {
 /** Additional queries for the subset engine, separate from the public browser Font interface. */
 export interface OpenedFont extends Font {
   variationGlyph: (base: number, selector: number) => number | undefined;
+  singleVisibleGlyph: (text: string, features?: readonly string[]) => number | undefined;
+  unusedSelectors: (text: string) => ReadonlySet<number>;
   /** Collect intermediate mappings and the Unicode buffer immediately before glyph layout. */
   traceLigature: (text: string) => {
     formed: boolean;
@@ -125,26 +128,19 @@ function createTracer(hb: HarfBuzz): Tracer {
 }
 
 /** HarfBuzz reports Unicode values during normalization, then glyph IDs during layout. */
-function traceLayout(
-  hb: HarfBuzz,
-  font: HbFont,
-  text: string,
-  type: HarfBuzzModule.BufferContentType,
-  values: Set<number>,
-  normalized?: number[],
-) {
+function traceLayout(hb: HarfBuzz, font: HbFont, text: string, target: TraceTarget) {
   tracer ??= createTracer(hb);
   const { buffer } = tracer;
   buffer.clearContents();
   buffer.addText(text);
   buffer.guessSegmentProperties();
-  const target: TraceTarget = { type, values, normalized };
   tracer.target = target;
   try {
     hb.shape(font, buffer);
   } finally {
     tracer.target = undefined;
   }
+  const { type, values } = target;
   const result = buffer.getGlyphInfos();
   for (const cp of target.steps ?? []) {
     const value = type === hb.BufferContentType.GLYPHS ? font.nominalGlyph(cp) : cp;
@@ -272,13 +268,17 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
     },
     layoutGlyphs(text) {
       const glyphs = new Set<number>();
-      traceLayout(hb, font, text, hb.BufferContentType.GLYPHS, glyphs);
+      traceLayout(hb, font, text, { type: hb.BufferContentType.GLYPHS, values: glyphs });
       return [...glyphs].toSorted((a, b) => a - b);
     },
+    singleVisibleGlyph: (text, features = []) =>
+      singleVisibleGlyph(hb, font, text, parseFeatures(hb, features)),
+    unusedSelectors: (text) => unusedSelectors(hb, font, text),
     traceLigature(text) {
       const inputs = new Set<number>();
       const normalized: number[] = [];
-      const formed = traceLayout(hb, font, text, hb.BufferContentType.UNICODE, inputs, normalized);
+      const type = hb.BufferContentType.UNICODE;
+      const formed = traceLayout(hb, font, text, { type, values: inputs, normalized });
       return { formed, inputs, normalized };
     },
     ligatures() {
