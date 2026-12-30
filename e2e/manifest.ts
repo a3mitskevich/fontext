@@ -140,47 +140,97 @@ export interface PageResults {
   cases: CaseResult[];
 }
 
-/** A load check alone says nothing about shaping or browser API results. */
-function complete(item: BrowserCase, checks: CheckResult[]): boolean {
+export const ranges = ["1", "\u0301", "A", "Ω", "Д"].map((text, index) => ({
+  text,
+  expected: [1, 1, 1, 2, 3][index],
+  name: `Load U+${text.codePointAt(0)?.toString(16)}`,
+}));
+
+export function mergeSamples(item: MergeCase) {
+  return item.samples.flatMap(({ text, expected, fonts = Object.keys(item.fonts) }) =>
+    fonts.map((label) => ({
+      text,
+      expected,
+      label,
+      name: `${label} advance ${JSON.stringify(text)}`,
+    })),
+  );
+}
+
+export const browserCallName = (call: BrowserCall): string => `browser entry ${call.label}`;
+export const formatLabel = (format: string): string =>
+  format === "eot" ? "eot (wrapped TTF)" : format;
+export function sampleNames(label: string, sample: Sample) {
+  const text = JSON.stringify(sample.text);
+  const checkAdvance =
+    sample.expect === "match" || (sample.expect === "mismatch" && sample.exactAdvance);
+  return {
+    shape: `${label} shape ${text}`,
+    advance: checkAdvance ? `${label} advance ${text}` : undefined,
+  };
+}
+
+/** Validate the actual assertions in order, not just their number or the font loads. */
+export function complete(item: BrowserCase, checks: CheckResult[]): boolean {
+  const names = (expected: string[]): boolean =>
+    checks.length === expected.length && expected.every((name, i) => checks[i].name === name);
+  if (item.kind === "split") {
+    return names(ranges.map((range) => range.name));
+  }
   if (item.kind === "browser") {
-    return checks.length === item.calls.length + 1;
+    return names(["fontext/browser loads", ...item.calls.map((call) => browserCallName(call))]);
   }
   if (item.kind === "merge") {
-    const count = Object.keys(item.fonts).length;
-    return (
-      checks.length ===
-      item.samples.reduce((sum, sample) => sum + (sample.fonts?.length ?? count), 0)
-    );
+    return names(mergeSamples(item).map((sample) => sample.name));
   }
-  if (item.kind === "font") {
-    const formats = Object.keys(item.outputs);
-    return (
-      formats.length > 0 &&
-      formats.every((format) => {
-        if (format === "svg") {
-          return checks.some((check) => check.name.startsWith("svg glyph "));
+  const expected: string[] = [];
+  const shapes = new Map<number, Sample>();
+  for (const sample of item.samples.filter((s) => s.kerned)) {
+    expected.push(`source kerns ${JSON.stringify(sample.text)}`);
+  }
+  for (const format of Object.keys(item.outputs)) {
+    const label = formatLabel(format);
+    if (format === "svg") {
+      expected.push("svg is well-formed XML");
+      for (const sample of item.svgSamples) {
+        const glyph = `svg glyph ${JSON.stringify(sample.text)}`;
+        shapes.set(expected.length, sample);
+        expected.push(`${glyph} shape`, `${glyph} advance`);
+      }
+    } else {
+      expected.push(`${label} loads`);
+      if (item.compareMetrics) {
+        expected.push(`${label} fontBoundingBoxAscent`, `${label} fontBoundingBoxDescent`);
+      }
+      for (const sample of item.samples) {
+        const { shape, advance } = sampleNames(label, sample);
+        shapes.set(expected.length, sample);
+        expected.push(shape);
+        if (advance) {
+          expected.push(advance);
         }
-        const shapes = checks.filter(
-          (check) => check.measurement && check.name.startsWith(`${format} `),
-        );
-        return (
-          shapes.length === item.samples.length &&
-          item.samples.every((sample, index) => {
-            const measurement = shapes[index].measurement;
-            if (!measurement || measurement.expect !== sample.expect) {
-              return false;
-            }
-            return (
-              sample.expect === "diagnostic" ||
-              (measurement.matches === (sample.expect === "match") &&
-                (!sample.exactAdvance || measurement.widthDelta === 0))
-            );
-          })
-        );
-      })
-    );
+      }
+      if (item.metrics) {
+        expected.push(`${label} ascent`, `${label} descent`, `${label} line height`);
+      }
+    }
   }
-  return true;
+  return (
+    shapes.size > 0 &&
+    names(expected) &&
+    [...shapes].every(([i, sample]) => {
+      const { measurement, detail } = checks[i];
+      if (!measurement) {
+        return sample.text === " " && sample.expect === "match" && detail === "blank space";
+      }
+      return (
+        measurement.expect === sample.expect &&
+        (sample.expect === "diagnostic" ||
+          (measurement.matches === (sample.expect === "match") &&
+            (!sample.exactAdvance || measurement.widthDelta === 0)))
+      );
+    })
+  );
 }
 
 /** An empty, stale or partial response must fail even when it contains no failed checks. */
@@ -227,26 +277,16 @@ export function reportCheck({ name, passed, detail, measurement }: CheckResult):
   if (measurement) {
     const { expect, size, topShift, widthDelta, boxShift, mismatch, covered, matches } =
       measurement;
+    const numeric = { size, topShift, widthDelta, boxShift, mismatch, covered };
     if (
       !["match", "mismatch", "diagnostic"].includes(expect) ||
       typeof matches !== "boolean" ||
-      ![size, topShift, widthDelta, boxShift, mismatch, covered].every((value) =>
-        Number.isFinite(value),
-      ) ||
+      !Object.values(numeric).every((value) => Number.isFinite(value)) ||
       covered <= 0
     ) {
       throw new Error("Page returned an invalid measurement");
     }
-    result.measurement = {
-      expect,
-      size,
-      topShift,
-      widthDelta,
-      boxShift,
-      mismatch,
-      covered,
-      matches,
-    };
+    result.measurement = { expect, ...numeric, matches };
   }
   return result;
 }

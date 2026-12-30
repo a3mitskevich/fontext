@@ -1,4 +1,6 @@
 import {
+  complete,
+  ranges,
   reportCheck,
   selectCases,
   type BrowserCase,
@@ -52,9 +54,7 @@ async function checkRanges(): Promise<Check[]> {
   });
   const checks: Check[] = [];
   const loaded = new Set<FontFace>();
-  const samples = ["1", "\u0301", "A", "Ω", "Д"];
-  const expected = [1, 1, 1, 2, 3];
-  for (const [index, text] of samples.entries()) {
+  for (const { text, name, expected } of ranges) {
     const faces = await document.fonts.load('48px "Scripts"', text);
     for (const face of faces) {
       loaded.add(face);
@@ -63,9 +63,9 @@ async function checkRanges(): Promise<Check[]> {
       (face) => face.status === "loaded" && face.family.includes("Scripts"),
     ).length;
     checks.push({
-      name: `Load U+${text.codePointAt(0)?.toString(16)}`,
-      detail: `${faces.length} faces matched, ${count} loaded, expected ${expected[index]}`,
-      passed: faces.length === 1 && count === expected[index] && loaded.size === count,
+      name,
+      detail: `${faces.length} faces matched, ${count} loaded, expected ${expected}`,
+      passed: faces.length === 1 && count === expected && loaded.size === count,
     });
   }
   return checks;
@@ -100,6 +100,9 @@ async function run(): Promise<void> {
     const before = new Set(document.fonts);
     try {
       const checks = await runChecks(item);
+      if (checks.every((check) => check.passed) && !complete(item, checks)) {
+        checks.push(pageFailure("Incomplete checks"));
+      }
       const subtitle = item.kind === "font" ? item.option : item.id;
       record(item.id, item.title, subtitle, checks);
     } catch {

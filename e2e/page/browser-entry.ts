@@ -1,4 +1,4 @@
-import type { BrowserCall, CallResult } from "../manifest";
+import { browserCallName, type BrowserCall, type CallResult } from "../manifest";
 import type * as BrowserEntryModule from "fontext/browser";
 import type { Check } from "./checks";
 import { fetchBytes } from "./fetch";
@@ -52,7 +52,7 @@ export async function runBrowserEntry(calls: BrowserCall[]): Promise<Check[]> {
 }
 
 async function callCheck(entry: BrowserEntry, call: BrowserCall): Promise<Check> {
-  const name = `browser entry ${call.label}`;
+  const name = browserCallName(call);
   let data: Uint8Array;
   try {
     data = new Uint8Array(await fetchBytes(call.input));

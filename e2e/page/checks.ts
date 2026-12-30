@@ -1,4 +1,13 @@
-import type { CheckResult, FontCase, LoadableFormat, Metrics, Sample } from "../manifest";
+import {
+  formatLabel,
+  sampleNames,
+  type CheckResult,
+  type FontCase,
+  type LoadableFormat,
+  type Metrics,
+  type OutputFormat,
+  type Sample,
+} from "../manifest";
 import { previews } from "./report";
 import { fetchBytes, fetchText, loadFace } from "./fetch";
 import {
@@ -20,7 +29,6 @@ export interface Check extends CheckResult {
   drawings?: HTMLElement;
 }
 
-const LOADABLE_FORMATS: LoadableFormat[] = ["ttf", "woff", "woff2", "eot"];
 /**
  * The icon engine truncates advances to whole units of its em, at least 512 units (`MIN_EM` in
  * src/engines/svg-font.ts), and Firefox rounds advances to whole pixels.
@@ -65,7 +73,7 @@ function shapeCheck(
   const { boxShift, topShift, covered, mismatch } = comparison;
   let result: CheckResult;
   if (topShift === null) {
-    // A literal space in a generated SVG font intentionally has no outline.
+    // A literal space intentionally has no outline. Its advance is still checked.
     result =
       sample.text === " " && covered === 0 && sample.expect === "match"
         ? pass(name, "blank space")
@@ -105,7 +113,10 @@ function sampleChecks(label: string, family: string, reference: string, sample: 
   const referenceSize = FONT_SIZE * sample.referenceScale;
   const outputAdvance = measure(family, FONT_SIZE, sample.text).width;
   const referenceAdvance = measure(reference, referenceSize, referenceText).width;
-  if (sample.exactAdvance && (!(outputAdvance > 0) || !(referenceAdvance > 0))) {
+  if (
+    (sample.exactAdvance || sample.text === " ") &&
+    (!(outputAdvance > 0) || !(referenceAdvance > 0))
+  ) {
     return [fail(`${label} advance`, "expected two positive widths")];
   }
   const width = canvasWidth(Math.max(outputAdvance, referenceAdvance));
@@ -113,23 +124,11 @@ function sampleChecks(label: string, family: string, reference: string, sample: 
     drawText(reference, referenceSize, referenceText, width),
     drawText(family, FONT_SIZE, sample.text, width),
   );
-  const checks = [
-    shapeCheck(
-      `${label} shape ${JSON.stringify(sample.text)}`,
-      sample,
-      comparison,
-      outputAdvance - referenceAdvance,
-    ),
-  ];
-  if (sample.expect === "match" || (sample.expect === "mismatch" && sample.exactAdvance)) {
-    checks.push(
-      advanceCheck(
-        `${label} advance ${JSON.stringify(sample.text)}`,
-        outputAdvance,
-        referenceAdvance,
-        sample.exactAdvance ? 0 : ADVANCE_TOLERANCE_PX,
-      ),
-    );
+  const { shape, advance } = sampleNames(label, sample);
+  const checks = [shapeCheck(shape, sample, comparison, outputAdvance - referenceAdvance)];
+  if (advance) {
+    const tolerance = sample.exactAdvance ? 0 : ADVANCE_TOLERANCE_PX;
+    checks.push(advanceCheck(advance, outputAdvance, referenceAdvance, tolerance));
   }
   return checks;
 }
@@ -188,7 +187,7 @@ async function formatChecks(
   if (!path) {
     return [];
   }
-  const label = format === "eot" ? "eot (wrapped TTF)" : format;
+  const label = formatLabel(format);
   const family = `out-${fontCase.id}-${format}`;
   try {
     const data = await fetchBytes(path);
@@ -285,7 +284,7 @@ export async function runFontCase(fontCase: FontCase): Promise<Check[]> {
   const checks: Check[] = fontCase.samples
     .filter((sample) => sample.kerned)
     .map((sample) => kerningCheck(reference, sample));
-  for (const format of [...LOADABLE_FORMATS, "svg"] as const) {
+  for (const format of Object.keys(fontCase.outputs) as OutputFormat[]) {
     try {
       const result =
         format === "svg"

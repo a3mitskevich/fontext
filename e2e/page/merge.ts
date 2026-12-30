@@ -1,4 +1,4 @@
-import type { MergeCase } from "../manifest";
+import { mergeSamples, type MergeCase } from "../manifest";
 import type { Check } from "./checks";
 import { fetchBytes, loadFace } from "./fetch";
 
@@ -30,15 +30,13 @@ export async function runMergeCase(item: MergeCase): Promise<Check[]> {
     context.fontKerning = "normal";
     return context.measureText(text).width;
   };
-  return item.samples.flatMap(({ text, expected, fonts = Object.keys(item.fonts) }) => {
+  return mergeSamples(item).map(({ name, label, text, expected }) => {
     const target = typeof expected === "number" ? expected : width(expected, text);
-    return fonts.map((label) => {
-      const actual = width(label, text);
-      return {
-        name: `${label} advance ${JSON.stringify(text)}`,
-        passed: target > 0 && Math.abs(actual - target) < 0.5,
-        detail: `${actual}px, expected ${target}px at 1000px`,
-      };
-    });
+    const actual = width(label, text);
+    return {
+      name,
+      passed: target > 0 && Math.abs(actual - target) < 0.5,
+      detail: `${actual}px, expected ${target}px at 1000px`,
+    };
   });
 }
