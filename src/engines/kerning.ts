@@ -115,6 +115,11 @@ export function kernLossWarnings(loss: KernLoss | MalformedFontError): FontWarni
 
 const isHebrew = (char: string) => /\p{Script=Hebrew}/u.test(char);
 
+/** Only primary glyph IDs can occur in fallback pairs. A readable kerx excludes them all. */
+export function fallbackGlyphLimit(primary: Uint8Array): number {
+  return hasTableData(primary, "kerx") ? 0 : glyphCount(requiredSfntTable(primary, "maxp"));
+}
+
 /**
  * HarfBuzz's Hebrew shaper requires an explicit hebr script to use GPOS. Even a DFLT kern
  * feature leaves Hebrew using legacy pairs in visual order, unless kerx takes precedence.
@@ -122,19 +127,24 @@ const isHebrew = (char: string) => /\p{Script=Hebrew}/u.test(char);
  * https://github.com/harfbuzz/harfbuzz/blob/main/src/hb-ot-shaper-hebrew.cc#L194
  * https://github.com/harfbuzz/harfbuzz/blob/main/src/hb-ot-shape.cc#L143-L185
  */
-async function hebrewFallback(source: Uint8Array, subset: Uint8Array, kern: Uint8Array) {
-  if (hasTableData(source, "kerx") || !hasGposKern(sfntTable(subset, "GPOS"))) {
-    return subset;
-  }
-  const to = await openFont(subset);
-  const points = to.codePoints.filter((cp) => isHebrew(String.fromCodePoint(cp)));
-  if (points.length === 0) {
+async function hebrewFallback(
+  source: Uint8Array,
+  subset: Uint8Array,
+  kern: Uint8Array,
+  limit = fallbackGlyphLimit(source),
+) {
+  if (limit === 0 || !hasGposKern(sfntTable(subset, "GPOS"))) {
     return subset;
   }
   const hb = await import("harfbuzzjs");
   const face = new hb.Face(new hb.Blob(source), 0);
   const scripts = face.getTableScriptTags("GPOS");
   if (scripts.length === 0 || scripts.includes("hebr")) {
+    return subset;
+  }
+  const to = await openFont(subset);
+  const points = to.codePoints.filter((cp) => isHebrew(String.fromCodePoint(cp)));
+  if (points.length === 0) {
     return subset;
   }
   const from = new hb.Font(face);
@@ -146,7 +156,7 @@ async function hebrewFallback(source: Uint8Array, subset: Uint8Array, kern: Uint
       glyphs.set(oldGlyph, newGlyph);
     }
   }
-  const table = subsetFallbackKern(kern, glyphs, glyphCount(requiredSfntTable(source, "maxp")));
+  const table = subsetFallbackKern(kern, glyphs, limit);
   return table ? withTable(subset, "kern", table) : subset;
 }
 
@@ -160,6 +170,7 @@ export async function restoreKerning(
   source: Uint8Array,
   subset: Uint8Array,
   selection?: SubsetSelection,
+  kernLimit?: number,
 ): Promise<KernedFont> {
   try {
     const kern = sfntTable(source, "kern");
@@ -173,7 +184,7 @@ export async function restoreKerning(
         selection.codePoints.some((cp) => isHebrew(String.fromCodePoint(cp))) ||
         selection.ligatures?.some((text) => isHebrew(text));
       return {
-        font: checkHebrew ? await hebrewFallback(source, subset, kern) : subset,
+        font: checkHebrew ? await hebrewFallback(source, subset, kern, kernLimit) : subset,
         warnings: [],
       };
     }

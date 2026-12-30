@@ -6,12 +6,15 @@ import { FontIo, Ot } from "ot-builder";
 import { describe, expect, it } from "vitest";
 import { decompress } from "wawoff2";
 import type { SubsetOption } from "../src";
-import { extract } from "./setup";
+import { requiredSfntTable, withTable } from "../src/font/sfnt";
+import { withRtlPairs } from "./merge-fixtures";
+import { extract, scriptsFont } from "./setup";
 import { readKernPairs } from "./ttf-utils";
 
 const directory = join(import.meta.dirname, "../assets/corpus");
 const read = (file: string) => readFileSync(join(directory, file));
 const plex = read("IBMPlexSans-Regular.ttf");
+const rubik = read("Rubik-Kerning.ttf");
 const mono = read("JetBrainsMono-Regular.ttf");
 
 function open(bytes: Uint8Array) {
@@ -67,7 +70,6 @@ describe("open font corpus", () => {
   });
 
   it("pins the primary and donor pairs used by the browser kerning checks", () => {
-    const rubik = read("Rubik-Kerning.ttf");
     const primary = open(rubik);
     const donor = open(plex);
     expect([primary.face.upem, donor.face.upem]).toEqual([1000, 1000]);
@@ -108,6 +110,41 @@ describe("open font corpus", () => {
       expect(width(face, text, "kern")).toBe(plain);
       expect(width(face, text)).toBe(plain + adjustment);
     }
+  });
+
+  it("does not activate Hebrew kern pairs when a merge drops the primary kerx table", async () => {
+    // AAT kerx version 2, one horizontal format 0 subtable with AV at -47.
+    const kerx = Buffer.alloc(42);
+    [0x2_00_00, 1, 34, 0, 0, 1, 6, 0, 0].forEach((word, i) => kerx.writeUInt32BE(word, 4 * i));
+    kerx.writeUInt16BE(1, 36);
+    kerx.writeUInt16BE(2, 38);
+    kerx.writeInt16BE(-47, 40);
+    const { ttf, warnings } = await extract(withTable(rubik, "kerx", kerx), {
+      fontName: "Sample",
+      engine: "subset",
+      formats: ["ttf"],
+      characters: "בלAVTo",
+      donor: { input: plex },
+    });
+    expect.assert(ttf);
+    expect(readKernPairs(ttf)).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("rejects a primary kern pair whose invalid glyph ID becomes valid in the donor", async () => {
+    const kern = Buffer.from(requiredSfntTable(rubik, "kern"));
+    // Rubik has six glyphs. After merging, glyph 7 is the donor's alef.
+    kern.writeUInt16BE(7, 42);
+    const { ttf, warnings } = await extract(withTable(rubik, "kern", kern), {
+      fontName: "Sample",
+      engine: "subset",
+      formats: ["ttf"],
+      characters: "AVבא",
+      donor: { input: withRtlPairs(scriptsFont) },
+    });
+    expect.assert(ttf);
+    expect(readKernPairs(ttf)).toEqual([]);
+    expect(warnings).toEqual([]);
   });
 
   it("preserves Source Sans 3 cubic outlines and ff through WOFF2 and back", async () => {
