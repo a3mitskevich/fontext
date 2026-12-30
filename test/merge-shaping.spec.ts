@@ -77,6 +77,26 @@ describe("legacy OS/2 version 0", () => {
 });
 
 describe("merged shaping and style metadata", () => {
+  it("prepares legacy tables together before pinning without a donor", async () => {
+    const { input, stat } = legacyStat();
+    const post = Buffer.alloc(32);
+    post.writeUInt16BE(1);
+    const os2 = requiredSfntTable(shortOs2(), "OS/2");
+    const legacy = withTable(withTable(input, "OS/2", os2), "post", post);
+    const damaged = withRecordPastEnd(legacy, "meta");
+    const axes = { wght: 900, "*": "default" } as const;
+    const result = await extract(damaged, { ...options, axes, characters: "V", glyphNames: true });
+    expect(result.report.tables?.input).toMatchObject({ "OS/2": 68, post: 32, STAT: stat.length });
+    expect(result.report.tables?.output["OS/2"]).toBe(78);
+    expect(result.warnings).toEqual([]);
+    expect.assert(result.ttf);
+    expect(advance(result.ttf, "V")).toBe(700);
+    const original = new hb.Font(new hb.Face(new hb.Blob(legacy), 0));
+    const output = new hb.Font(new hb.Face(new hb.Blob(result.ttf), 0));
+    const id = Number(original.nominalGlyph(86));
+    expect(output.glyphName(1)).toBe(original.glyphName(id));
+  });
+
   it.each([
     ["meta", undefined],
     ["gasp", undefined],
