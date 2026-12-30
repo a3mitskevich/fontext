@@ -39,9 +39,48 @@ function heartFont(mode: "liga" | "ignored" | "format 14" | "variant with GSUB")
   return FontIo.writeSfntOtf(FontIo.writeFont(font));
 }
 
+/** The ccmp step leaves an unencoded intermediate if liga is removed. */
+function chainedHeart(): Buffer {
+  const font = FontIo.readFont(FontIo.readSfntOtf(heartFont("liga")), Ot.ListGlyphStoreFactory);
+  const gsub = font.gsub;
+  const liga = gsub?.lookups[0];
+  const language = gsub?.scripts.get("DFLT")?.defaultLanguage;
+  expect.assert(gsub && language && liga?.type === Ot.Gsub.LookupType.Ligature);
+  const [base, selector] = liga.mapping[0].from;
+  const intermediate = font.glyphs.decideOrder().at(6);
+  const single = new Ot.Gsub.Single();
+  single.mapping.set(base, intermediate);
+  liga.mapping = [{ from: [intermediate, selector], to: liga.mapping[0].to }];
+  const feature = { tag: "ccmp", lookups: [single] };
+  gsub.lookups.unshift(single);
+  gsub.features.unshift(feature);
+  language.features.unshift(feature);
+  return FontIo.writeSfntOtf(FontIo.writeFont(font));
+}
+
 describe("requested ligatures with a variation selector", () => {
   const heart = heartFont("liga");
   const variant = heartFont("variant with GSUB");
+  const chain = chainedHeart();
+
+  it.each([
+    ["primary", chain, options],
+    ["donor", multiLookupFont, { ...options, characters: "b", donor: { input: chain } }],
+  ] as const)("should reject a %s intermediate left by ccmp alone", async (_, input, request) => {
+    const source = await openFont(chain);
+    const [{ id }] = source.shape(text);
+    const [intermediate] = source.shape(text, ["-liga"]);
+    expect(source.stringsForGlyph(intermediate.id)).toEqual([]);
+    expect(source.svgPath(intermediate.id)).not.toBe(source.svgPath(id));
+    await expect(extract(input, { ...request, layoutFeatures: ["ccmp"] })).rejects.toThrow(
+      "GSUB feature(s) liga",
+    );
+    const { ttf } = await extract(input, { ...request, layoutFeatures: ["ccmp", "liga"] });
+    expect.assert(ttf);
+    const subset = await openFont(ttf);
+    const [glyph] = subset.shape(text);
+    expect(subset.svgPath(glyph.id)).toBe(source.svgPath(id));
+  });
 
   it.each([
     ["primary", heart, heart, options],
