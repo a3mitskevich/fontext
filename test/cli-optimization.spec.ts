@@ -143,6 +143,7 @@ describe("CLI optimization flags", () => {
   it("should list the flags in --help", () => {
     const { stdout, status } = runCli(["--help"]);
     expect(status).toBe(0);
+    expect(stdout).toContain("geometry");
     for (const flag of [
       "--preset",
       "--no-hinting",
@@ -161,6 +162,20 @@ describe("CLI optimization flags", () => {
     expect(runCli(subsetArgs(kept, "--preset", "outline-render", "--hinting")).status).toBe(0);
     expect(sfntTable(writtenTtf(dropped, "text"), "fpgm")).toBeUndefined();
     expect(sfntTable(writtenTtf(kept, "text"), "fpgm")).toBeDefined();
+  });
+
+  it("should apply geometry from the CLI and config, with explicit flags taking priority", () => {
+    const dir = fs.mkdtempSync(path.join(tmpDir, "geometry-"));
+    const config = { input: VARIABLE_FONT, fontName: "label", engine: "subset", characters: "fi" };
+    const rc = path.join(dir, ".fontextrc.json");
+    fs.writeFileSync(rc, JSON.stringify({ ...config, preset: "geometry", formats: ["ttf"] }));
+    expect(runCli([], dir).status).toBe(0);
+    expect(sfntTable(writtenTtf(dir, "label"), "GSUB")).toBeUndefined();
+    expect(runCli(["--layout-features", "liga"], dir).status).toBe(0);
+    expect(sfntTable(writtenTtf(dir, "label"), "GSUB")).toBeDefined();
+    fs.writeFileSync(rc, JSON.stringify({ ...config, preset: "outline-render" }));
+    expect(runCli(["--preset", "geometry", "-f", "ttf"], dir).status).toBe(0);
+    expect(sfntTable(writtenTtf(dir, "label"), "GSUB")).toBeUndefined();
   });
 
   it("should apply --no-hinting, --name-ids and --drop-tables", () => {
@@ -188,7 +203,10 @@ describe("CLI optimization flags", () => {
   });
 
   it.each([
-    [["--preset", "web"], 'Invalid preset: "web". Valid presets: web-font, outline-render'],
+    [
+      ["--preset", "web"],
+      'Invalid preset: "web". Valid presets: web-font, outline-render, geometry',
+    ],
     [["--name-ids", "1,x"], 'Invalid name id(s): "x"'],
     [["--drop-tables", "GSUBX"], 'Invalid tag(s) in dropTables: "GSUBX"'],
     [["--layout-features", "liga,ligature"], 'Invalid tag(s) in layoutFeatures: "ligature"'],

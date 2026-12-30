@@ -1,8 +1,19 @@
 import { describe, it, expect } from "vitest";
-import type { MinifyOption } from "../src";
+import type { MinifyOption, SubsetOption } from "../src";
+import { openFont } from "../src/font/font";
 import { sfntTable } from "../src/font/sfnt";
 import { cffSubroutines } from "./cff-utils";
-import { cffFont, extract, textFont, ttfOriginalFont } from "./setup";
+import { withGposKern } from "./merge-fixtures";
+import {
+  cffFont,
+  extract,
+  multiLookupFont,
+  scriptsFont,
+  textFont,
+  ttfOriginalFont,
+  variableFont,
+} from "./setup";
+import { readHhea } from "./ttf-utils";
 
 const FORMAT_KEYS = ["ttf", "eot", "woff", "woff2", "svg"] as const;
 
@@ -89,6 +100,110 @@ describe("preset option", () => {
       keepTables: ["gasp"],
     });
     expect(sfntTable(kept, "gasp")).toBeDefined();
+  });
+});
+
+describe("geometry preset", () => {
+  const options: SubsetOption = {
+    engine: "subset",
+    fontName: "label",
+    preset: "geometry",
+    formats: ["ttf"],
+    characters: "AVfi",
+  };
+
+  it.each([
+    ["AVfi", undefined],
+    ["AVfibc", { input: withGposKern(multiLookupFont) }],
+  ] as const)(
+    "should match the explicit recipe and keep metrics and paths for %s",
+    async (characters, donor) => {
+      const request = { ...options, characters, donor };
+      const dropTables = ["GSUB", "GPOS", "GDEF", "kern"];
+      const outline = await ttfOf(scriptsFont, { ...request, preset: "outline-render" });
+      const explicit = await ttfOf(scriptsFont, {
+        ...request,
+        preset: "outline-render",
+        layoutFeatures: [],
+        dropTables,
+      });
+      const geometry = await ttfOf(scriptsFont, request);
+      expect(geometry).toEqual(explicit);
+      expect(geometry.length).toBeLessThan(outline.length);
+      for (const tag of dropTables) {
+        expect(sfntTable(geometry, tag)).toBeUndefined();
+      }
+      expect(readHhea(geometry)).toEqual(readHhea(outline));
+      const before = await openFont(outline);
+      const after = await openFont(geometry);
+      expect(after.unitsPerEm).toBe(before.unitsPerEm);
+      for (const char of characters) {
+        const cp = Number(char.codePointAt(0));
+        const original = before.glyphForCodePoint(cp);
+        const glyph = after.glyphForCodePoint(cp);
+        expect(original).toBeDefined();
+        expect(glyph).toBeDefined();
+        expect(after.advanceWidth(Number(glyph))).toBe(before.advanceWidth(Number(original)));
+        expect(after.svgPath(Number(glyph))).toBe(before.svgPath(Number(original)));
+      }
+    },
+  );
+
+  it("should respect formats and leave unpinned axes variable", async () => {
+    const result = await extract(variableFont, { ...options, formats: undefined });
+    expect(formatsOf(result)).toEqual(DEFAULT_FORMATS.subset);
+    expect(sfntTable(result.ttf as Buffer, "fvar")).toBeDefined();
+    const pinned = await extract(variableFont, {
+      ...options,
+      formats: ["woff2"],
+      axes: { wght: 700, "*": "default" },
+    });
+    expect(formatsOf(pinned)).toEqual(["woff2"]);
+    expect(pinned.report.axes).toEqual({ variable: [], pinned: { wght: 700, wdth: 100 } });
+  });
+
+  it("should require pinning a variable donor and keep its instanced advance", async () => {
+    const request = { ...options, characters: "bA" };
+    const donor = { input: variableFont };
+    await expect(extract(multiLookupFont, { ...request, donor })).rejects.toThrow(
+      "Pin all donor axes",
+    );
+    const output = await ttfOf(multiLookupFont, {
+      ...request,
+      donor: { ...donor, axes: { wght: 700, "*": "default" } as const },
+    });
+    const font = await openFont(output);
+    const glyph = Number(font.glyphForCodePoint(0x41));
+    expect(font.advanceWidth(glyph)).toBe(660);
+  });
+
+  it("should let an empty drop list keep legacy kerning without enabling liga", async () => {
+    const ttf = await ttfOf(scriptsFont, { ...options, dropTables: [] });
+    expect(sfntTable(ttf, "kern")).toBeDefined();
+    const font = await openFont(ttf);
+    expect(font.shape("fi")).toHaveLength(2);
+  });
+
+  it("should reject losing a requested ligature from either input", async () => {
+    await expect(extract(scriptsFont, { ...options, ligatures: ["fi"] })).rejects.toThrow(
+      'Cannot drop GSUB: required for ligatures "fi"',
+    );
+    await expect(
+      extract(scriptsFont, {
+        ...options,
+        donor: { input: multiLookupFont },
+        ligatures: ["jkl"],
+      }),
+    ).rejects.toThrow('Cannot drop GSUB: required for ligatures "jkl"');
+  });
+
+  it("should let explicit layout features restore ligatures and respect explicit drops", async () => {
+    const request = { ...options, layoutFeatures: ["liga"], ligatures: ["fi"] };
+    const kept = await openFont(await ttfOf(scriptsFont, request));
+    expect(kept.shape("fi")).toHaveLength(1);
+    await expect(extract(scriptsFont, { ...request, dropTables: ["GSUB"] })).rejects.toThrow(
+      "Cannot drop GSUB",
+    );
   });
 });
 

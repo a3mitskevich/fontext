@@ -6,7 +6,6 @@ import {
   Format,
   type Formats,
   type MinifyOption,
-  type NameLanguages,
   type Preset,
   type Rename,
 } from "./types";
@@ -46,6 +45,17 @@ type Defaults = Omit<
 /** Family, subfamily, full name (three.js TTFLoader reads it) and PostScript name. */
 const PRESET_NAME_IDS = [1, 2, 4, 6];
 
+const OUTLINE_RENDER: Defaults = {
+  hinting: false,
+  layoutFeatures: "default",
+  nameIds: PRESET_NAME_IDS,
+  desubroutinize: false,
+  // A renderer without fallback fonts draws the box of .notdef for a missing character
+  notdefOutline: true,
+};
+
+const GEOMETRY_DROP_TABLES = ["GSUB", "GPOS", "GDEF", "kern"];
+
 /**
  * Desubroutinized CFF is 2-8% smaller after WOFF2, WOFF or HTTP compression and up to 45% larger
  * raw; outline renderers often load the raw font.
@@ -58,14 +68,8 @@ const PRESETS: Record<Preset, Defaults> = {
     desubroutinize: true,
     notdefOutline: false,
   },
-  "outline-render": {
-    hinting: false,
-    layoutFeatures: "default",
-    nameIds: PRESET_NAME_IDS,
-    desubroutinize: false,
-    // A renderer without fallback fonts draws the box of .notdef for a missing character
-    notdefOutline: true,
-  },
+  "outline-render": OUTLINE_RENDER,
+  geometry: { ...OUTLINE_RENDER, layoutFeatures: [] },
 };
 
 /** Without a preset the engines keep what they kept before presets existed. */
@@ -117,20 +121,7 @@ export const REQUIRED_TABLES: readonly string[] = [
 export const KEEPABLE_TABLES: readonly string[] = ["gasp", "meta", "PCLT"];
 
 /** Options every engine reads the same way; an engine that has no such option leaves it out. */
-interface OptimizationFields {
-  readonly preset?: Preset;
-  readonly formats?: readonly Formats[];
-  readonly hinting?: boolean;
-  readonly layoutFeatures?: "all" | "default" | readonly string[];
-  readonly nameIds?: readonly number[];
-  readonly nameLanguages?: NameLanguages;
-  readonly dropTables?: readonly string[];
-  readonly keepTables?: readonly string[];
-  readonly glyphNames?: boolean;
-  readonly desubroutinize?: boolean;
-  readonly notdefOutline?: boolean;
-  readonly rename?: Rename;
-}
+type OptimizationFields = Partial<Optimization> & { readonly preset?: Preset };
 
 /**
  * Resolves the options of an extraction to what it keeps: explicit options first, then what the
@@ -140,6 +131,10 @@ export function resolveOptimization(option: MinifyOption): Optimization {
   const fields: OptimizationFields = option;
   const defaults = fields.preset ? PRESETS[fields.preset] : NO_PRESET;
   const layoutFeatures = fields.layoutFeatures ?? defaults.layoutFeatures;
+  // A request for layout needs its tables. An explicit drop list always wins, even an empty one.
+  const dropTables =
+    fields.dropTables ??
+    (fields.preset === "geometry" && layoutFeatures.length === 0 ? GEOMETRY_DROP_TABLES : []);
   return {
     formats: fields.formats ?? DEFAULT_FORMATS[option.engine ?? "icon"],
     hinting: fields.hinting ?? defaults.hinting,
@@ -149,7 +144,7 @@ export function resolveOptimization(option: MinifyOption): Optimization {
         : layoutFeatures.map((tag) => paddedTag(tag)),
     nameIds: fields.nameIds ?? defaults.nameIds,
     nameLanguages: fields.nameLanguages,
-    dropTables: (fields.dropTables ?? []).map((tag) => paddedTag(tag)),
+    dropTables: dropTables.map((tag) => paddedTag(tag)),
     keepTables: (fields.keepTables ?? []).map((tag) => paddedTag(tag)),
     desubroutinize: fields.desubroutinize ?? defaults.desubroutinize,
     notdefOutline: fields.notdefOutline ?? defaults.notdefOutline,
@@ -260,10 +255,13 @@ export function assertOptimizationOptions(option: Readonly<Record<string, unknow
     axes,
     transform,
   } = option;
-  if (preset !== undefined && !Object.hasOwn(PRESETS, preset as string)) {
+  if (preset !== undefined && (typeof preset !== "string" || !Object.hasOwn(PRESETS, preset))) {
     throw new Error(
       `Invalid preset: ${JSON.stringify(preset)}. Valid presets: ${Object.keys(PRESETS).join(", ")}`,
     );
+  }
+  if (preset === "geometry" && option.engine !== "subset") {
+    throw new Error("The geometry preset requires the subset engine");
   }
   const flags = Object.entries({ hinting, glyphNames, desubroutinize, notdefOutline });
   const notBoolean = flags.find(([, value]) => value !== undefined && typeof value !== "boolean");
