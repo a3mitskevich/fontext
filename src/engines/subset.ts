@@ -111,12 +111,13 @@ async function buildSubset(
     donorGpos: source.donorGpos,
     kernLimit: source.kernLimit,
   });
-  const fonts = await encodeFromTtf(ttf, formats);
+  // Report selection losses in the transformed font before any encoder can fail.
   const subsetted = await createFont(ttf);
   checkMappings(selection, source, subsetted, script);
   if (selection.ligatures?.length && (source.formed || selectorLigatures)) {
     checkLigatures(selection.ligatures, source.formed, subsetted, selectorLigatures);
   }
+  const fonts = await encodeFromTtf(ttf, formats);
   return {
     result: {
       ...fonts,
