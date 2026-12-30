@@ -1050,6 +1050,33 @@ and check which script chunks CSS loads.
 
 `npm run test:e2e:manual` serves the same checks at http://localhost:4178 to open in any browser.
 
+### Font benchmarks
+
+`npm run bench` builds the package and runs the bundled fonts in fresh Node processes. To save
+a baseline and check a change, run the two commands on the same machine before and after editing.
+
+```sh
+npm run bench -- --output before.json
+npm run bench -- --compare before.json --output after.json
+```
+
+Each process times the first call after import, then a series with no added pauses or forced GC.
+The cases cover 1,000 repeat calls to `findMissingCodePoints` on IBM Plex Sans, a subset, a
+variable font with a donor and per-script TTF and WOFF2 files, and a merge with JetBrains Mono.
+When the package exports `fontext/cache`, each case also runs once with an empty temporary
+directory and again in a new process with that cache populated. The runner removes it afterwards.
+
+The JSON records versions, inputs, timings in milliseconds and sizes in bytes. Peak RSS covers
+the whole child process. The snapshots show JS heap used, external memory and the capacity of
+observed WebAssembly memory exports (`null` if none). These figures overlap. A safety check
+between calls stops the run at 512 MiB of peak RSS or observed Wasm capacity, or below 256 MiB
+of available memory.
+
+Incomplete runs and incompatible inputs fail the check. Changes to coverage, missing code points,
+file sizes or SHA-256 hashes also fail. Across different environments only outputs are compared.
+On the same setup, increases above 25% warn if they also exceed 5 ms for the first call or series,
+0.02 ms for the repeat median or 16 MiB for memory. Repeat the run to check for noise.
+
 ## License
 
 [MIT](./LICENSE)

@@ -55,6 +55,7 @@
     "test:local": "TEST_TARGET=local npm run test",
     "test:dist": "TEST_TARGET=dist npm run test",
     "build": "tsdown",
+    "bench": "npm run build && node scripts/bench.mjs",
     "lint:pkg": "publint --strict && attw --pack . --profile node16 --ignore-rules cjs-resolves-to-esm",
     "lint": "oxlint src/ test/ scripts/ e2e/ --tsconfig tsconfig.json --deny-warnings",
     "lint:fix": "oxlint src/ test/ scripts/ e2e/ --tsconfig tsconfig.json --fix",
