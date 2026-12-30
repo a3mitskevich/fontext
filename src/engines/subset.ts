@@ -8,7 +8,7 @@ import { unpinnedAxesWarning } from "./instance";
 import { addDonor, type SubsetSource } from "./donor";
 import { buildReport } from "./report";
 import { encodeFromTtf, type SubsetSelection, subsetToTtf } from "./shared";
-import { loadSource } from "./source";
+import { loadSource, readInput } from "./source";
 import { type BuiltFont, buildChunks, type ChunkPlan, planChunks } from "./split";
 
 /** Code points of the characters and unicode ranges; ligatures are kept apart from them. */
@@ -144,11 +144,8 @@ async function missingCharacters(
   return missingCharactersWarning(missing.filter((cp) => !source.excluded?.(cp)));
 }
 
-export async function extractSubset(
-  content: Buffer,
-  option: SubsetOption,
-  optimization: Optimization,
-): Promise<ExtractedResult> {
+/** Keep the original font only until coverage and donor selection are complete. */
+async function prepareSubset(content: Buffer, option: SubsetOption, optimization: Optimization) {
   const { ligatures = [] } = option;
   const { formats } = optimization;
 
@@ -161,12 +158,23 @@ export async function extractSubset(
     throw new Error("Subset engine does not support SVG format. Use icon engine for SVG output.");
   }
 
-  const primary = await loadSource(content, option.axes);
+  const { axes } = option;
+  const opened = await readInput(content);
+  const primary = await loadSource(opened, axes);
   const selection: SubsetSelection = { codePoints: [...points], ligatures };
   const source: SubsetSource =
     option.donor || option.coverage
-      ? await addDonor(primary, withLigatures(points, ligatures), option, optimization)
+      ? await addDonor(primary, opened.font, withLigatures(points, ligatures), option, optimization)
       : primary;
+  return { source, selection };
+}
+
+export async function extractSubset(
+  content: Buffer,
+  option: SubsetOption,
+  optimization: Optimization,
+): Promise<ExtractedResult> {
+  const { source, selection } = await prepareSubset(content, option, optimization);
   // Planned first, so a ligature of two scripts rejects before anything is subset
   const plans = option.split ? await planSplit(source.content, selection) : undefined;
   const built = await buildSubset(source, selection, option, optimization);

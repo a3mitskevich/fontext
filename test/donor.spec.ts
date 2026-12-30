@@ -89,6 +89,31 @@ describe("subset donor", () => {
     expect(partial.chunks?.flatMap(({ warnings }) => warnings)).toEqual([]);
   });
 
+  it("keeps the input gap and warning when a transform adds the missing mapping", async () => {
+    const result = await extract(multiLookupFont, {
+      ...options,
+      characters: "aΩ",
+      donor: undefined,
+      coverage: true,
+      transform: () => scriptsFont,
+    });
+    expect(result.meta.map(({ name }) => name)).toContain("Ω");
+    expect(result.report.coverage?.missing).toEqual([0x03_a9]);
+    expect(result.warnings).toEqual([
+      { code: "missing-characters", message: expect.stringContaining("U+03A9") },
+    ]);
+  });
+
+  it("reports a lost primary mapping before an earlier donor character", async () => {
+    await expect(
+      extract(variableFont, {
+        ...options,
+        characters: "ΩAV",
+        transform: () => multiLookupFont,
+      }),
+    ).rejects.toThrow("lost U+41");
+  });
+
   it("uses the donor for ranges and ligature inputs and checks the requested layout features", async () => {
     const selection = {
       ...options,
