@@ -3,9 +3,8 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import { preview } from "vite";
-import { caseResult } from "./manifest.ts";
+import { Worker } from "node:worker_threads";
+import { caseResult, selectCases } from "./manifest.ts";
 
 const DRIVER_PATH = "/usr/bin/safaridriver";
 const SETUP_HELP =
@@ -73,8 +72,14 @@ async function runCase(request, session, baseUrl, id, signal) {
   throw new Error("Page timeout");
 }
 
+/** The CLI filter and the IDs recorded in the report always describe the same run. */
+export function safariCases(manifest, requested) {
+  const cases = selectCases(manifest.cases, requested);
+  return { cases, selected: cases.map((item) => item.id) };
+}
+
 /** Save only checks and the browser version. Driver errors and capabilities can contain local paths. */
-export async function runSession(request, baseUrl, report, save, signal) {
+export async function runSession(request, baseUrl, { cases, report, save }, signal) {
   let session;
   let stage = `Cannot start the Safari session. ${SETUP_HELP}`;
   try {
@@ -90,9 +95,11 @@ export async function runSession(request, baseUrl, report, save, signal) {
       throw new Error(stage);
     }
     session = `/session/${encodeURIComponent(sessionId)}`;
-    stage = "Missing Safari name or version in the WebDriver session";
+    stage = "Expected a macOS Safari session with a browser version";
     if (
       capabilities?.browserName?.toLowerCase() !== "safari" ||
+      (capabilities.platformName !== undefined &&
+        !/^mac(?:os| os x)?$/iu.test(capabilities.platformName)) ||
       typeof capabilities.browserVersion !== "string" ||
       !/^\d+(?:\.\d+)*$/u.test(capabilities.browserVersion)
     ) {
@@ -100,7 +107,8 @@ export async function runSession(request, baseUrl, report, save, signal) {
     }
     report.safari = capabilities.browserVersion;
     save();
-    for (const id of report.selected) {
+    for (const item of cases) {
+      const { id } = item;
       stage = `${id} timed out or the WebDriver command failed`;
       const page = await runCase(
         request,
@@ -110,7 +118,7 @@ export async function runSession(request, baseUrl, report, save, signal) {
         AbortSignal.any([signal, AbortSignal.timeout(CASE_TIMEOUT_MS)]),
       );
       stage = `${id} returned a page error, stale or incomplete checks`;
-      const result = caseResult(page, id, report.revision);
+      const result = caseResult(page, item, report.revision);
       report.cases.push(result);
       save();
       for (const check of result.checks) {
@@ -120,7 +128,7 @@ export async function runSession(request, baseUrl, report, save, signal) {
       }
     }
   } catch (error) {
-    report.error = stage;
+    report.error ??= stage;
     throw error;
   } finally {
     if (session) {
@@ -136,39 +144,47 @@ export async function runSession(request, baseUrl, report, save, signal) {
   }
 }
 
-export async function runSafari(report, save) {
-  const port = await freePort();
-  const server = await preview({
-    configFile: fileURLToPath(new URL("vite.config.ts", import.meta.url)),
-    logLevel: "warn",
-    preview: { host: "127.0.0.1", port: 0 },
-  });
+export async function runSafari(run) {
+  const { report } = run;
   const controller = new AbortController();
   const abort = () => controller.abort();
+  const interrupt = () => {
+    report.error = "Safari run interrupted";
+    abort();
+  };
+  const server = new Worker(new URL("preview.mjs", import.meta.url), { execArgv: [] });
+  server.once("error", abort);
+  server.once("exit", abort);
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
   let driver;
   try {
+    const [baseUrl] = await once(server, "message", {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+    });
+    const port = await freePort();
     driver = spawn(DRIVER_PATH, ["--port", String(port)], { stdio: "ignore" });
     driver.once("error", abort);
     driver.once("exit", abort);
-    process.once("SIGINT", abort);
-    process.once("SIGTERM", abort);
     const request = webdriver.bind(null, port);
     await waitForDriver(
       request,
       driver,
       AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
     );
-    await runSession(request, server.resolvedUrls.local[0], report, save, controller.signal);
+    await runSession(request, baseUrl, run, controller.signal);
   } catch (error) {
-    report.error ??= `Cannot start safaridriver. ${SETUP_HELP}`;
+    report.error ??= driver
+      ? `Cannot start safaridriver. ${SETUP_HELP}`
+      : "Cannot start the local preview";
     throw error;
   } finally {
-    process.off("SIGINT", abort);
-    process.off("SIGTERM", abort);
     if (driver?.kill()) {
       // A hung driver must not keep Node alive after a timeout.
       setTimeout(() => driver.kill("SIGKILL"), 2000).unref();
     }
-    await server.close();
+    await server.terminate();
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
   }
 }

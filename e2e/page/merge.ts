@@ -12,12 +12,12 @@ export async function runMergeCase(item: MergeCase): Promise<Check[]> {
   for (const [label, path] of Object.entries(item.fonts)) {
     try {
       await loadFace(family(label), await fetchBytes(path));
-    } catch (error) {
+    } catch {
       return [
         {
           name: `${label} loads`,
           passed: false,
-          detail: error instanceof Error ? error.message : "Font load failed",
+          detail: "Cannot fetch or decode the font",
         },
       ];
     }

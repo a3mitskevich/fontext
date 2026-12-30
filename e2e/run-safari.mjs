@@ -37,10 +37,11 @@ try {
   }
 
   stage = "Cannot read the generated browser cases";
-  const { selectCases } = await import("./manifest.ts");
+  const { safariCases, runSafari } = await import("./safari.mjs");
   const manifest = JSON.parse(readFileSync("e2e/.output/generated/manifest.json", "utf8"));
   stage = "Unknown, duplicate or empty case selection. See e2e/.output/generated/manifest.json";
-  report.selected = selectCases(manifest.cases, process.argv.slice(2)).map(({ id }) => id);
+  const { cases, selected } = safariCases(manifest, process.argv.slice(2));
+  report.selected = selected;
   save();
   stage = "Safari checks require macOS and the installed safaridriver";
   if (process.platform !== "darwin" || !report.macOS) {
@@ -52,8 +53,7 @@ try {
   }
 
   stage = "Cannot start the local browser checks";
-  const { runSafari } = await import("./safari.mjs");
-  await runSafari(report, save);
+  await runSafari({ cases, report, save });
 } catch {
   report.error ??= stage;
   console.error(report.error);

@@ -102,8 +102,8 @@ async function run(): Promise<void> {
       const checks = await runChecks(item);
       const subtitle = item.kind === "font" ? item.option : item.id;
       record(item.id, item.title, subtitle, checks);
-    } catch (error) {
-      record(item.id, item.title, item.id, [pageFailure(error)]);
+    } catch {
+      record(item.id, item.title, item.id, [pageFailure("Case execution failed")]);
     } finally {
       for (const face of document.fonts) {
         if (!before.has(face)) {
@@ -114,8 +114,7 @@ async function run(): Promise<void> {
   }
 }
 
-function pageFailure(error: unknown): Check {
-  const detail = error instanceof Error ? error.message : "Page error";
+function pageFailure(detail: string): Check {
   return { name: "page runs", passed: false, detail };
 }
 
@@ -132,14 +131,14 @@ download.addEventListener("click", () => {
 });
 
 function onPageError(): void {
-  record("page", "Page error", "", [pageFailure(new Error("Uncaught page error"))]);
+  record("page", "Page error", "", [pageFailure("Uncaught page error")]);
 }
 
 globalThis.addEventListener("error", onPageError);
 globalThis.addEventListener("unhandledrejection", onPageError);
 run()
-  .catch((error: unknown) => {
-    record("page", "Page error", "", [pageFailure(error)]);
+  .catch(() => {
+    record("page", "Page error", "", [pageFailure("Cannot load manifest or select cases")]);
   })
   .finally(() => {
     const all = results.cases.flatMap((result) => result.checks);
