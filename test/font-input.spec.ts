@@ -2,8 +2,16 @@ import { describe, it, expect } from "vitest";
 import ttf2woff from "ttf2woff";
 import { createFont } from "../src/browser";
 import { toCollection, toResourceFork, withTruncatedTable } from "./font-containers";
-import { extract, multiLookupFont, textFont, ttfOriginalFont, woff2OriginalFont } from "./setup";
+import {
+  extract,
+  importFontext,
+  multiLookupFont,
+  textFont,
+  ttfOriginalFont,
+  woff2OriginalFont,
+} from "./setup";
 
+const WOFF_FLAVOR_OFFSET = 4;
 const WOFF_HEADER_SIZE = 44;
 const WOFF_TABLE_ENTRY_SIZE = 20;
 
@@ -56,6 +64,27 @@ describe("font input", () => {
     const fromWoff = await createFont(new Uint8Array(toWoff(textFont)));
     const fromTtf = await createFont(new Uint8Array(textFont));
     expect(fromWoff.codePoints).toStrictEqual(fromTtf.codePoints);
+  });
+
+  it.each([
+    ["junk", "Malformed WOFF file: unsupported sfnt flavor"],
+    ["wOFF", "Malformed WOFF file: unsupported sfnt flavor"],
+    ["ttcf", COLLECTION_ERROR],
+  ])("rejects WOFF flavor %s before reporting missing glyphs", async (flavor, message) => {
+    const node = await importFontext();
+    const woff = toWoff(textFont);
+    woff.write(flavor, WOFF_FLAVOR_OFFSET, "latin1");
+    await expect(node.findMissingCodePoints(woff, "A")).rejects.toThrow(message);
+    await expect(createFont(new Uint8Array(woff))).rejects.toThrow(message);
+  });
+
+  it("accepts the legacy true flavor in WOFF", async () => {
+    const node = await importFontext();
+    const woff = toWoff(textFont);
+    woff.write("true", WOFF_FLAVOR_OFFSET, "latin1");
+    await expect(node.findMissingCodePoints(woff, "A")).resolves.toEqual([]);
+    const font = await createFont(new Uint8Array(woff));
+    expect(font.codePoints).toContain(0x41);
   });
 
   it("should explain a WOFF table that cannot be decompressed", async () => {

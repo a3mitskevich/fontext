@@ -1,5 +1,5 @@
 import { createReader, type BinaryReader } from "./reader";
-import { checkGlyphTables, packSfnt, type SfntTable } from "./sfnt";
+import { checkGlyphTables, packSfnt, type SfntTable, tagNumber } from "./sfnt";
 
 /** Turns WOFF2 data into an uncompressed sfnt (TrueType or OpenType) font. */
 export type Woff2Decoder = (data: Uint8Array) => Promise<Uint8Array>;
@@ -92,13 +92,19 @@ async function readWoffTable(reader: BinaryReader, entry: number): Promise<SfntT
 /** WOFF 1.0: every table is stored as is or zlib-compressed. */
 async function woffToSfnt(data: Uint8Array): Promise<Uint8Array> {
   const reader = createReader(data, "WOFF file");
-  const flavor = reader.uint32(4);
+  const flavor = reader.tag(4);
+  if (SIGNATURES[flavor] === "collection") {
+    throw new Error(COLLECTION_ERROR);
+  }
+  if (!SFNT_SIGNATURES.has(flavor)) {
+    throw new Error("Malformed WOFF file: unsupported sfnt flavor");
+  }
   const entries = Array.from(
     { length: reader.uint16(12) },
     (_, index) => WOFF_HEADER_SIZE + index * WOFF_TABLE_ENTRY_SIZE,
   );
   const tables = await Promise.all(entries.map((entry) => readWoffTable(reader, entry)));
-  return packSfnt(flavor, tables);
+  return packSfnt(tagNumber(flavor), tables);
 }
 
 /** The container format of font data by its signature; throws on data of no known format. */
