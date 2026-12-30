@@ -566,6 +566,12 @@ with spaces, so `"cvt"` is the `cvt ` table. `dropTables` rejects the tables eve
 `CFF2`). Dropping `kern` also keeps the subset and convert engines from putting the legacy kern pairs back.
 `report.tables` shows what each option left: the size of every table and what was dropped.
 
+When GPOS includes a `kern` feature, the subset and convert engines normally omit legacy pairs.
+HarfBuzz can use legacy kerning for Hebrew when GPOS lacks a `hebr` script and the font has
+no `kerx` table. If the output keeps GPOS kerning, Fontext also keeps these fallback pairs
+from a single valid horizontal format 0 subtable for glyphs mapped exclusively to Hebrew
+characters in the output.
+
 The subset and convert engines support the optimization options above, except that only subset accepts
 `geometry`. The icon engine takes `web-font` or `outline-render` as its preset and accepts `nameIds`,
 `dropTables`, `glyphNames`, `axes`, `rename` and `transform`; its font comes from SVG outlines, so it has no hinting,

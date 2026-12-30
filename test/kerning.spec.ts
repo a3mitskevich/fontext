@@ -1,8 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { describe, it, expect, vi } from "vitest";
 import * as hb from "harfbuzzjs";
 import { decompress } from "wawoff2";
-import type { MinifyOption } from "../src";
-import { withTable } from "../src/font/sfnt";
+import type { SubsetOption } from "../src";
+import { requiredSfntTable, withTable } from "../src/font/sfnt";
+import { withRtlPairs } from "./merge-fixtures";
 import { extract, textFont, ttfOriginalFont } from "./setup";
 import { findTable, kernTable, readKernPairs, withRecordPastEnd } from "./ttf-utils";
 
@@ -43,11 +45,117 @@ function expectedPairs(output: Uint8Array, chars: string): KernPair[] {
     .toSorted(([l1, r1], [l2, r2]) => l1 - l2 || r1 - r2);
 }
 
-const subsetOption = (characters: string): MinifyOption => ({
+const subsetOption = (characters: string): SubsetOption => ({
   fontName: "kerning",
   engine: "subset",
   characters,
   formats: ["ttf", "woff2"],
+});
+
+describe("legacy pairs alongside GPOS kerning", () => {
+  const rubik = readFileSync(new URL("../assets/corpus/Rubik-Kerning.ttf", import.meta.url));
+  const input = readFileSync(new URL("../assets/corpus/IBMPlexSans-Regular.ttf", import.meta.url));
+  const kern = () => Buffer.from(requiredSfntTable(rubik, "kern"));
+
+  it("keeps only the Hebrew visual-order pair, including when glyphs are renumbered", async () => {
+    for (const options of [
+      subsetOption("בל"),
+      { ...subsetOption(""), ligatures: ["ב", "ל"] },
+      { ...subsetOption(""), unicodeRanges: ["U+05D1", "U+05DC"] },
+      subsetOption("AVWבל"),
+      { ...subsetOption("AVWבלTo"), donor: { input } },
+    ]) {
+      const { ttf, woff2, warnings } = await extract(rubik, options);
+      expect.assert(ttf);
+      expect.assert(woff2);
+      const glyph = glyphOf(ttf);
+      const expected = [[glyph("ל"), glyph("ב"), -34]];
+      expect(readKernPairs(ttf)).toEqual(expected);
+      expect(readKernPairs(await decompress(woff2))).toEqual(expected);
+      expect(findTable(ttf, "GPOS")).not.toBeNull();
+      expect(warnings).toEqual([]);
+    }
+  });
+
+  it("leaves Hebrew to an explicit hebr script in GPOS", async () => {
+    const gpos = Buffer.from(requiredSfntTable(rubik, "GPOS"));
+    // Replace the only script, DFLT.
+    gpos.write("hebr", gpos.readUInt16BE(4) + 2, "ascii");
+    const { ttf, warnings } = await extract(withTable(rubik, "GPOS", gpos), subsetOption("בל"));
+    expect.assert(ttf);
+    expect(findTable(ttf, "kern")).toBeNull();
+    expect(warnings).toEqual([]);
+  });
+
+  it("checks readable kerx data without retaining the source in HarfBuzz", async () => {
+    const kerx = withTable(rubik, "kerx", new Uint8Array([0, 2, 0, 0, 0, 0, 0, 0]));
+    const reference = vi.spyOn(hb.Face.prototype, "referenceTable");
+    try {
+      const { ttf, warnings } = await extract(kerx, subsetOption("בל"));
+      expect.assert(ttf);
+      expect(findTable(ttf, "kern")).toBeNull();
+      expect(warnings).toEqual([]);
+      expect(reference).not.toHaveBeenCalledWith("kerx");
+    } finally {
+      reference.mockRestore();
+    }
+  });
+
+  it("does not revive dormant Latin pairs, even when the corresponding GPOS pair is absent", async () => {
+    const pairs = kern();
+    // Change the first legacy pair from AV to AA.
+    pairs.writeUInt16BE(1, 20);
+    const { ttf } = await extract(withTable(rubik, "kern", pairs), subsetOption("Aבל"));
+    expect.assert(ttf);
+    const glyph = glyphOf(ttf);
+    expect(readKernPairs(ttf)).toEqual([[glyph("ל"), glyph("ב"), -34]]);
+  });
+
+  it("excludes Hebrew aliases of glyphs still used for Latin", async () => {
+    const aliased = withRtlPairs(rubik);
+    const { ttf } = await extract(aliased, subsetOption("AVאב"));
+    expect.assert(ttf);
+    const glyph = glyphOf(ttf);
+    expect(glyph("א")).toBe(glyph("A"));
+    expect(glyph("ב")).toBe(glyph("V"));
+    expect(findTable(ttf, "kern")).toBeNull();
+  });
+
+  it("honors table, layout and character filters with and without a donor", async () => {
+    const filters: Partial<SubsetOption>[] = [
+      { dropTables: ["kern"] },
+      { dropTables: ["GPOS"] },
+      { layoutFeatures: ["liga"] },
+      { preset: "geometry" },
+      { characters: "AVWבTo" },
+    ];
+    for (const filter of filters) {
+      for (const options of [filter, { ...filter, donor: { input } }]) {
+        const { ttf } = await extract(rubik, { ...subsetOption("AVWבלTo"), ...options });
+        expect.assert(ttf);
+        expect(findTable(ttf, "kern")).toBeNull();
+      }
+    }
+  });
+
+  it("still ignores broken or unsupported legacy tables without warning", async () => {
+    const badSearch = kern();
+    badSearch.writeUInt16BE(0, 12);
+    const unsorted = kern();
+    unsorted.writeUInt16BE(3, 18);
+    const invalid = kern();
+    invalid.writeUInt16BE(0xff_ff, 20);
+    const apple = new Uint8Array([0, 1, 0, 0, 0, 0, 0, 0]);
+    for (const data of [apple, kern().subarray(0, -2), badSearch, unsorted, invalid]) {
+      const { ttf, warnings } = await extract(
+        withTable(rubik, "kern", data),
+        subsetOption("AVWבל"),
+      );
+      expect.assert(ttf);
+      expect(findTable(ttf, "kern")).toBeNull();
+      expect(warnings).toEqual([]);
+    }
+  });
 });
 
 describe("legacy kern table", () => {

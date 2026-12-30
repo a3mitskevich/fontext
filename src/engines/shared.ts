@@ -226,7 +226,7 @@ export async function subsetToTtf(
   // HarfBuzz drops the legacy kern table; it is put back unless the options drop it
   const { font, warnings } = optimization.dropTables.includes("kern")
     ? { font: subset, warnings: [] }
-    : await restoreKerning(source, subset);
+    : await restoreKerning(source, subset, selection);
   const { rename } = optimization;
   const positioned = donorGpos ? omitEmptyGpos(font) : font;
   const renamed = rename ? renameFont(positioned, source, rename, axes) : positioned;

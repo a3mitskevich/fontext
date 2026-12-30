@@ -1,9 +1,16 @@
 import type { FontWarning } from "../types";
 import { openFont } from "../font/font";
-import { type GlyphMatch, hasGposKern, type KernLoss, subsetKern } from "../font/kern";
+import {
+  type GlyphMatch,
+  hasGposKern,
+  type KernLoss,
+  subsetFallbackKern,
+  subsetKern,
+} from "../font/kern";
 import { MalformedFontError } from "../font/reader";
-import { requiredSfntTable, sfntTable, withTable } from "../font/sfnt";
+import { hasTableData, requiredSfntTable, sfntTable, withTable } from "../font/sfnt";
 import { glyphCount } from "../font/tables";
+import type { SubsetSelection } from "./shared";
 
 /** A subset font with the legacy kerning it could keep, and warnings about what it could not. */
 export interface KernedFont {
@@ -106,27 +113,75 @@ export function kernLossWarnings(loss: KernLoss | MalformedFontError): FontWarni
   return description ? [legacyKernWarning(description)] : [];
 }
 
-async function keepKerning(source: Uint8Array, subset: Uint8Array): Promise<KernedFont> {
-  const kern = sfntTable(source, "kern");
-  if (!kern || hasGposKern(sfntTable(source, "GPOS"))) {
-    return { font: subset, warnings: [] };
+const isHebrew = (char: string) => /\p{Script=Hebrew}/u.test(char);
+
+/**
+ * HarfBuzz's Hebrew shaper requires an explicit hebr script to use GPOS. Even a DFLT kern
+ * feature leaves Hebrew using legacy pairs in visual order, unless kerx takes precedence.
+ * Keep only direct cmap matches exclusive to Hebrew while the subset retains GPOS kerning.
+ * https://github.com/harfbuzz/harfbuzz/blob/main/src/hb-ot-shaper-hebrew.cc#L194
+ * https://github.com/harfbuzz/harfbuzz/blob/main/src/hb-ot-shape.cc#L143-L185
+ */
+async function hebrewFallback(source: Uint8Array, subset: Uint8Array, kern: Uint8Array) {
+  if (hasTableData(source, "kerx") || !hasGposKern(sfntTable(subset, "GPOS"))) {
+    return subset;
   }
-  const kept = subsetKern(kern, await matchSubsetGlyphs(source, subset));
-  return {
-    font: kept.table ? withTable(subset, "kern", kept.table) : subset,
-    warnings: kernLossWarnings(kept.loss),
-  };
+  const to = await openFont(subset);
+  const points = to.codePoints.filter((cp) => isHebrew(String.fromCodePoint(cp)));
+  if (points.length === 0) {
+    return subset;
+  }
+  const hb = await import("harfbuzzjs");
+  const face = new hb.Face(new hb.Blob(source), 0);
+  const scripts = face.getTableScriptTags("GPOS");
+  if (scripts.length === 0 || scripts.includes("hebr")) {
+    return subset;
+  }
+  const from = new hb.Font(face);
+  const glyphs = new Map<number, number>();
+  for (const cp of points) {
+    const oldGlyph = from.nominalGlyph(cp);
+    const newGlyph = to.glyphForCodePoint(cp);
+    if (oldGlyph && newGlyph && to.stringsForGlyph(newGlyph).every((char) => isHebrew(char))) {
+      glyphs.set(oldGlyph, newGlyph);
+    }
+  }
+  const table = subsetFallbackKern(kern, glyphs, glyphCount(requiredSfntTable(source, "maxp")));
+  return table ? withTable(subset, "kern", table) : subset;
 }
 
 /**
  * HarfBuzz drops the legacy kern table when it subsets, because it can't renumber its glyphs.
  * This puts back the pairs of the glyphs the subset kept and warns about the kerning it can't
- * carry over. Fonts whose GPOS has a kern feature don't get the table back: shapers ignore it
- * there. When the source can't be read for it, the subset stays as HarfBuzz made it.
+ * carry over. Fonts with GPOS kerning keep only the Hebrew fallback above.
+ * When the source can't be read for it, the subset stays as HarfBuzz made it.
  */
-export async function restoreKerning(source: Uint8Array, subset: Uint8Array): Promise<KernedFont> {
+export async function restoreKerning(
+  source: Uint8Array,
+  subset: Uint8Array,
+  selection?: SubsetSelection,
+): Promise<KernedFont> {
   try {
-    return await keepKerning(source, subset);
+    const kern = sfntTable(source, "kern");
+    if (!kern) {
+      return { font: subset, warnings: [] };
+    }
+    if (hasGposKern(sfntTable(source, "GPOS"))) {
+      // Avoid opening either font again for selections without Hebrew.
+      const checkHebrew =
+        !selection ||
+        selection.codePoints.some((cp) => isHebrew(String.fromCodePoint(cp))) ||
+        selection.ligatures?.some((text) => isHebrew(text));
+      return {
+        font: checkHebrew ? await hebrewFallback(source, subset, kern) : subset,
+        warnings: [],
+      };
+    }
+    const kept = subsetKern(kern, await matchSubsetGlyphs(source, subset));
+    return {
+      font: kept.table ? withTable(subset, "kern", kept.table) : subset,
+      warnings: kernLossWarnings(kept.loss),
+    };
   } catch (error) {
     if (error instanceof MalformedFontError) {
       return { font: subset, warnings: kernLossWarnings(error) };

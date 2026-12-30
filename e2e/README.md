@@ -67,7 +67,7 @@ For manual testing, run `npm run test:e2e:manual` and append
 `?case=merge-real-kerning,merge-real-diagnostics` to the local URL.
 Save the JSON before switching browsers.
 
-`merge-real-kerning` checks 97 advances at 1000px with the same strict 0.5px bound.
+`merge-real-kerning` checks 101 advances at 1000px with the same strict 0.5px bound.
 The [source checks](../test/corpus.spec.ts) read the legacy pairs and check GPOS
 with kerning enabled and disabled. The donor alone supplies T, o, U+0301 and
 Cyrillic Г and А. Removing GPOS from the merge should remove their adjustments.
@@ -91,9 +91,9 @@ If `observedKerning` is `null`, the requested mode cannot confirm a change in Ca
 - Compare `rubikGPOS` with `fromGPOSMerge` and `fromGPOSSubset`. Rubik's own
   GPOS uses only `DFLT`. Conversion of legacy pairs adds an explicit `hebr` script.
 - Compare `rubikBoth` with `fromBothMerge`, `fromBothSubset` and the plain subset
-  `fromBothNoDonor`. In Playwright 1.63 on Linux, all three engines measured
-  bet then lamed at about 1043px in the source and merge, and 1077px in both
-  subsets. The subsets retain GPOS and lose `kern`. This difference is diagnostic.
+  `fromBothNoDonor`. The strict check compares both Hebrew orders with the source.
+  In Playwright 1.63 on Linux, all three engines measured about 1043px for bet then
+  lamed and 1077px for the reverse. Losing the legacy pair gives 1077px for both.
   Chromium also measured AV at 1281px with legacy kerning alone and 1280px
   after conversion. AW gives an even adjustment for the strict legacy check.
 
