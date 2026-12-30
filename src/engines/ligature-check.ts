@@ -59,6 +59,12 @@ export async function assertLigaturesKept(
     return;
   }
   const output = await openFont(subset);
+  const kept = new Set(output.gsubFeatures());
+  // Only pass plain feature tags to HarfBuzz's feature-string parser.
+  const removed = source
+    .gsubFeatures()
+    .filter((tag) => !kept.has(tag) && /^[a-z0-9]+ *$/iu.test(tag));
+  const disabled = removed.map((tag) => `-${tag}`);
   const lost = formed.filter(({ text, id }) => {
     const glyph = singleGlyph(output, text);
     if (glyph === undefined) {
@@ -69,12 +75,9 @@ export async function assertLigaturesKept(
     if (original !== undefined) {
       return original !== id;
     }
-    // Both an intermediate and the final ligature can be unencoded.
-    // Compare outlines and advances independently of glyph numbering.
-    return (
-      source.advanceWidth(id) !== output.advanceWidth(glyph) ||
-      source.svgPath(id) !== output.svgPath(glyph)
-    );
+    // Unencoded intermediate and final glyphs may even share outlines and advances.
+    // Replay the feature selection in the source so the glyph IDs are comparable.
+    return disabled.length > 0 && singleGlyph(source, text, disabled) !== id;
   });
   if (lost.length === 0) {
     return;
@@ -84,10 +87,8 @@ export async function assertLigaturesKept(
     throw new Error(`Cannot drop GSUB: required for ligatures ${quoted(texts)}`);
   }
   // Disabling a required feature in the source changes the resulting glyph.
-  const kept = new Set(output.gsubFeatures());
-  const needed = source
-    .gsubFeatures()
-    .filter((tag) => !kept.has(tag))
-    .filter((tag) => lost.some(({ text, id }) => singleGlyph(source, text, [`-${tag}`]) !== id));
+  const needed = removed.filter((tag) =>
+    lost.some(({ text, id }) => singleGlyph(source, text, [`-${tag}`]) !== id),
+  );
   throw lostLigaturesError(texts, needed);
 }
