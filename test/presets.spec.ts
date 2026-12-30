@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import type { MinifyOption, SubsetOption } from "../src";
+import { describe, it, expect, expectTypeOf } from "vitest";
+import type { ConvertOption, IconOption, MinifyOption, Preset, SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
 import { sfntTable } from "../src/font/sfnt";
 import { cffSubroutines } from "./cff-utils";
@@ -52,6 +52,12 @@ const DEFAULT_FORMATS: Record<string, string[]> = {
 };
 
 describe("preset option", () => {
+  it("should accept a Preset variable in every engine's options", () => {
+    expectTypeOf<Preset>().toExtend<IconOption["preset"]>();
+    expectTypeOf<Preset>().toExtend<ConvertOption["preset"]>();
+    expectTypeOf<Preset>().toExtend<SubsetOption["preset"]>();
+  });
+
   it.each(ENGINES)(
     "should leave the engine's formats as they are (%s engine)",
     async (engine, option, font) => {
@@ -104,6 +110,18 @@ describe("preset option", () => {
 });
 
 describe("geometry preset", () => {
+  const icon: IconOption = { fontName: "icons", ligatures: ["home"] };
+
+  it.each([
+    ["default icon", icon],
+    ["icon", { ...icon, engine: "icon" }],
+    ["convert", { fontName: "text", engine: "convert" }],
+  ] as const)("should reject geometry at runtime for %s", async (_, option) => {
+    await expect(extract(ttfOriginalFont, { ...option, preset: "geometry" })).rejects.toThrow(
+      "The geometry preset requires the subset engine",
+    );
+  });
+
   const options: SubsetOption = {
     engine: "subset",
     fontName: "label",
