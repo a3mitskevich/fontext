@@ -81,8 +81,9 @@ describe("concurrent calls", () => {
   });
 
   it("should keep encoding after a WOFF2 compression fails", async () => {
+    // An empty sfnt directory passes the outline check but fails inside the queued encoder.
     const [failed, encoded] = await Promise.allSettled([
-      encodeWoff2(Buffer.of(0)),
+      encodeWoff2(Buffer.alloc(12)),
       encodeWoff2(multiLookupFont),
     ]);
     expect(failed).toMatchObject({ status: "rejected" });
