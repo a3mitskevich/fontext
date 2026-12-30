@@ -153,17 +153,16 @@ async function subsetSfnt(
   const font = await openFont(source);
   const closure =
     codePoints.length > 0 ? await layoutClosure(source, codePoints, output.layoutFeatures) : [];
-  const subset = await hbSubset(source, {
+  const input = {
     ...output,
     unicodes: [...codePoints, ...ligatures.flatMap((text) => codePointsOf(text))],
     glyphs: [...closure, ...ligatures.flatMap((text) => font.layoutGlyphs(text))],
     flags: (output.flags ?? 0) | SubsetFlag.NO_LAYOUT_CLOSURE,
-  });
+  };
+  const subset = await hbSubset(source, input);
   // Every feature keeps every ligature; a narrower set may leave one out
-  if (output.dropTables?.includes("GSUB")) {
-    await assertLigaturesKept(font, subset, ligatures, true);
-  } else if (output.layoutFeatures !== "*") {
-    await assertLigaturesKept(font, subset, ligatures);
+  if (input.dropTables?.includes("GSUB") || input.layoutFeatures !== "*") {
+    await assertLigaturesKept(font, subset, ligatures, source, input);
   }
   return subset;
 }
