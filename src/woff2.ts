@@ -1,12 +1,14 @@
+import { AsyncResource } from "node:async_hooks";
 import { promisify } from "node:util";
 import { brotliCompress } from "node:zlib";
 import { createReader, MalformedFontError } from "./font/reader";
 import { readSfnt, tagNumber, withTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 
-// The queue needs only a completion signal.
-// Forwarding a fulfilled result would keep the last compressed and decompressed fonts alive.
-const settled = () => {};
+// On Node 22, the loader and wawoff2 startup promises retain the first caller's context.
+// Initialize in the module's context there. Binding on Node 24 would itself retain that context.
+const load = () => import("wawoff2");
+const loadCodecs = process.versions.node.startsWith("22.") ? AsyncResource.bind(load) : load;
 
 /**
  * The wawoff2 package returns a view of its WebAssembly memory, which the next call of the same
@@ -16,13 +18,20 @@ const settled = () => {};
  * has a queue of its own; a failed call does not hold up the calls queued after it.
  */
 function oneAtATime(codec: "compress" | "decompress"): (data: Uint8Array) => Promise<Buffer> {
-  let last = Promise.resolve();
+  let last: Promise<void> | undefined;
   return (data) => {
-    const result = last.then(async () => {
-      const codecs = await import("wawoff2");
+    const result = (last ?? Promise.resolve()).then(async () => {
+      const codecs = await loadCodecs();
       return Buffer.from(await codecs[codec](data));
     });
-    last = result.then(settled, settled);
+    // Drop even the completion signal when idle. Promises can retain request context.
+    const settled = () => {
+      if (last === pending) {
+        last = undefined;
+      }
+    };
+    const pending = result.then(settled, settled);
+    last = pending;
     return result;
   };
 }

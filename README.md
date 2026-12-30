@@ -322,11 +322,15 @@ npx fontext -i labels.ttf -n score --engine subset -c "Score 0123456789" -f woff
 ```
 
 In Vite, add `cacheDir: ".cache"` to the `fontext({...})` plugin options. Vite resolves it from
-the project root. The CLI and Node resolve it from the working directory. Scans still run on
-each build to pick up the current icons, and output files are written even on a cache hit.
+the project root. The CLI and Node resolve it from the working directory. Keep the cache outside
+scanned folders and Vite's `publicDir` and `outDir`. Vite can copy public files into the build
+or empty its output directory. Scans still run on each build to pick up the current icons, and
+output files are written even on a cache hit.
 
 In Node, `fontext/cache` provides the same `extract`, `mergeFonts` and `findMissingCodePoints`
 signatures and results as `fontext`. Calls with a `transform` callback always run in full.
+For short, repeated `findMissingCodePoints` calls in one process, reading from disk can take
+longer than running the check again.
 
 ```javascript
 import { readFile } from "node:fs/promises";
@@ -336,6 +340,9 @@ const cache = createFontCache(".cache");
 const font = await readFile("labels.ttf");
 const missing = await cache.findMissingCodePoints(font, "Score 0123456789");
 ```
+
+On Node 22 servers, import `fontext` or `fontext/cache` at startup, outside request-scoped
+`AsyncLocalStorage`. The loader can retain the import context. WOFF2 loads on first use.
 
 Use a trusted local directory outside version control. Each distinct request stores one file
 under `fontext-v1/`, including all requested formats, metadata and script chunks. Font and donor
