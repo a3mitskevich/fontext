@@ -68,7 +68,7 @@
     "test:e2e:browsers": "npm run e2e:build && playwright test --project=chromium --project=firefox --project=webkit",
     "test:e2e:chrome": "npm run e2e:build && playwright test --project=chrome",
     "test:e2e:firefox": "npm run e2e:build && playwright test --project=firefox",
-    "test:e2e:safari": "npm run e2e:build && node e2e/run-safari.mjs",
+    "test:e2e:safari": "node e2e/run-safari.mjs",
     "test:e2e:manual": "npm run e2e:build && npm run e2e:serve"
   },
   "devDependencies": {

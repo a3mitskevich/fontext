@@ -5,6 +5,7 @@
  * draws each sample with the source font and compares.
  */
 
+import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import ttf2woff from "ttf2woff";
 import extract, { generateAssets } from "../dist/index.js";
@@ -16,6 +17,9 @@ import {
   findMissingCodePoints,
 } from "../dist/browser.js";
 import { buildVariableFont } from "../scripts/make-variable-fixture.mjs";
+import { corpusSources } from "./corpus.mjs";
+import { buildMergeCases } from "./merge-cases.mjs";
+import { selectCases } from "./manifest.ts";
 import { BROWSER_CALLS, BROWSER_INPUTS, FONT_CASES, sample } from "./cases.mjs";
 
 const ASSETS = new URL("../assets/", import.meta.url);
@@ -32,6 +36,7 @@ const asset = (name) => readFileSync(new URL(name, ASSETS));
 
 /** Inputs of the cases; `file` is the TTF or OTF the browser draws the expected glyphs with. */
 const SOURCES = {
+  ...corpusSources(asset),
   material: { file: "font.ttf", bytes: asset("font.ttf") },
   materialWoff: { file: "font.ttf", bytes: Buffer.from(ttf2woff(asset("font.ttf"))) },
   materialWoff2: { file: "font.ttf", bytes: asset("font.woff2") },
@@ -137,9 +142,14 @@ async function buildFontCase(definition) {
     : [];
   const samples = isIcon ? [...iconSamples, ...(definition.controls ?? [])] : definition.samples;
   assertCovered(definition.id, samples, definition.required ?? []);
-  const svgSamples = isIcon ? iconSamples : characterSamples(result.meta, samples, source);
+  if (samples.length === 0 || option.formats?.some((format) => !result[format])) {
+    throw new Error(`${definition.id}: missing samples or requested outputs`);
+  }
+  const svgSamples =
+    result.svg && !isIcon ? characterSamples(result.meta, samples, source) : iconSamples;
 
   return {
+    kind: "font",
     id: definition.id,
     title: definition.title,
     engine,
@@ -195,7 +205,7 @@ function buildBrowserCalls() {
 }
 
 rmSync(OUTPUT, { recursive: true, force: true });
-mkdirSync(new URL("reference/", OUTPUT), { recursive: true });
+mkdirSync(new URL("reference/corpus/", OUTPUT), { recursive: true });
 for (const { file } of Object.values(SOURCES)) {
   copyFileSync(new URL(file, ASSETS), new URL(`reference/${file}`, OUTPUT));
 }
@@ -215,8 +225,25 @@ writeFileSync(new URL("Scripts.css", OUTPUT), css["Scripts.css"]);
 
 // All cases at once, as a build calling extract() in parallel would: WOFF2 output must survive it
 const fontCases = await Promise.all(FONT_CASES.map((definition) => buildFontCase(definition)));
-const manifest = { fontCases, browserCalls: await buildBrowserCalls() };
-writeFileSync(new URL("manifest.json", OUTPUT), `${JSON.stringify(manifest, null, 2)}\n`);
-console.log(
-  `Generated ${fontCases.length} font cases and ${manifest.browserCalls.length} browser entry calls`,
+const mergeCases = await buildMergeCases(
+  asset,
+  (id, label, bytes) => writeOutputs(`${id}/${label}`, { ttf: bytes }).ttf,
 );
+const cases = selectCases([
+  ...fontCases,
+  { kind: "split", id: "split-css", title: "Split fonts load by unicode-range" },
+  {
+    kind: "browser",
+    id: "browser-entry",
+    title: "Browser entry: fontext/browser gives what it gives in Node",
+    calls: await buildBrowserCalls(),
+  },
+  ...mergeCases,
+]);
+const git = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" });
+const revision = git.status === 0 ? git.stdout.trim() : null;
+writeFileSync(
+  new URL("manifest.json", OUTPUT),
+  `${JSON.stringify({ revision, cases }, null, 2)}\n`,
+);
+console.log(`Generated ${cases.length} browser cases`);

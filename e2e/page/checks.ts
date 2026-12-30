@@ -1,5 +1,6 @@
 import type { CheckResult, FontCase, LoadableFormat, Metrics, Sample } from "../manifest";
-import { fetchBytes, fetchText } from "./fetch";
+import { previews } from "./report";
+import { fetchBytes, fetchText, loadFace } from "./fetch";
 import {
   BOX_TOLERANCE_PX,
   canvasWidth,
@@ -16,7 +17,7 @@ import {
 
 /** A check with the drawings behind it, so the report can show what was compared. */
 export interface Check extends CheckResult {
-  comparison?: Comparison;
+  drawings?: HTMLElement;
 }
 
 const LOADABLE_FORMATS: LoadableFormat[] = ["ttf", "woff", "woff2", "eot"];
@@ -56,36 +57,50 @@ function eotPayload(eot: ArrayBuffer): ArrayBuffer {
   return eot.slice(eotSize - fontDataSize);
 }
 
-async function loadFace(family: string, data: ArrayBuffer): Promise<void> {
-  const face = new FontFace(family, data);
-  await face.load();
-  document.fonts.add(face);
-}
-
 const quoted = (text: string): string => JSON.stringify(text);
 
 function shapeCheck(
   name: string,
   sample: Sample,
   comparison: Comparison,
+  widthDelta: number,
   boxTolerance = BOX_TOLERANCE_PX,
 ): Check {
-  const ratio = mismatchRatio(comparison);
-  const box = Number.isFinite(comparison.boxShift)
-    ? `ink box off by ${comparison.boxShift}px`
-    : "one drawing is blank";
-  const detail = `${(ratio * 100).toFixed(2)}% of ${comparison.covered} covered pixels differ, ${box}`;
-  const matches = ratio <= MAX_MISMATCH && comparison.boxShift <= boxTolerance;
-  const passed = sample.expect === "match" ? matches : !matches;
-  const expectation = sample.expect === "match" ? "should match" : "should differ";
-  return { name, passed, detail: `${detail} (${expectation})`, comparison };
+  const { boxShift, topShift, covered, mismatch } = comparison;
+  let result: CheckResult;
+  if (topShift === null) {
+    // A literal space in a generated SVG font intentionally has no outline.
+    result =
+      sample.text === " " && covered === 0 && sample.expect === "match"
+        ? pass(name, "blank space")
+        : fail(name, "blank drawing");
+  } else {
+    const matches = mismatchRatio(comparison) <= MAX_MISMATCH && boxShift <= boxTolerance;
+    const passed = sample.expect === "diagnostic" || matches === (sample.expect === "match");
+    const detail = `${mismatch}/${covered} pixels differ, box shift ${boxShift}px, top shift ${topShift}px, width change ${widthDelta}px (${sample.expect})`;
+    const measurement = {
+      expect: sample.expect,
+      size: FONT_SIZE,
+      boxShift,
+      topShift,
+      widthDelta,
+      mismatch,
+      covered,
+      matches,
+    };
+    result = { name, passed, detail, measurement };
+  }
+  return { ...result, drawings: previews(result, comparison) };
 }
 
-function advanceCheck(name: string, actual: number, expected: number): Check {
+function advanceCheck(
+  name: string,
+  actual: number,
+  expected: number,
+  tolerance = ADVANCE_TOLERANCE_PX,
+): Check {
   const detail = `${actual.toFixed(2)}px, source ${expected.toFixed(2)}px`;
-  return Math.abs(actual - expected) <= ADVANCE_TOLERANCE_PX
-    ? pass(name, detail)
-    : fail(name, detail);
+  return Math.abs(actual - expected) <= tolerance ? pass(name, detail) : fail(name, detail);
 }
 
 /** Draws each sample with the output font and with the source font and compares. */
@@ -94,15 +109,30 @@ function sampleChecks(label: string, family: string, reference: string, sample: 
   const referenceSize = FONT_SIZE * sample.referenceScale;
   const outputAdvance = measure(family, FONT_SIZE, sample.text).width;
   const referenceAdvance = measure(reference, referenceSize, referenceText).width;
+  if (sample.exactAdvance && (!(outputAdvance > 0) || !(referenceAdvance > 0))) {
+    return [fail(`${label} advance`, "expected two positive widths")];
+  }
   const width = canvasWidth(Math.max(outputAdvance, referenceAdvance));
   const comparison = compare(
     drawText(reference, referenceSize, referenceText, width),
     drawText(family, FONT_SIZE, sample.text, width),
   );
-  const checks = [shapeCheck(`${label} shape ${quoted(sample.text)}`, sample, comparison)];
-  if (sample.expect === "match") {
+  const checks = [
+    shapeCheck(
+      `${label} shape ${quoted(sample.text)}`,
+      sample,
+      comparison,
+      outputAdvance - referenceAdvance,
+    ),
+  ];
+  if (sample.expect === "match" || (sample.expect === "mismatch" && sample.exactAdvance)) {
     checks.push(
-      advanceCheck(`${label} advance ${quoted(sample.text)}`, outputAdvance, referenceAdvance),
+      advanceCheck(
+        `${label} advance ${quoted(sample.text)}`,
+        outputAdvance,
+        referenceAdvance,
+        sample.exactAdvance ? 0 : ADVANCE_TOLERANCE_PX,
+      ),
     );
   }
   return checks;
@@ -209,7 +239,13 @@ function svgGlyphCheck(
     drawSvgGlyph(glyph.getAttribute("d") ?? "", FONT_SIZE / unitsPerEm, width),
   );
   return [
-    shapeCheck(`${name} shape`, sample, comparison, PATH_BOX_TOLERANCE_PX),
+    shapeCheck(
+      `${name} shape`,
+      sample,
+      comparison,
+      advance - referenceAdvance,
+      PATH_BOX_TOLERANCE_PX,
+    ),
     advanceCheck(`${name} advance`, advance, referenceAdvance),
   ];
 }

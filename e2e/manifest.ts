@@ -3,9 +3,6 @@
  * case and what the browser checks them against. Paths are relative to the page.
  */
 
-/** The id under which the page reports the checks of the `fontext/browser` entry. */
-export const BROWSER_ENTRY_CASE = "browser-entry";
-
 export type OutputFormat = "ttf" | "woff" | "woff2" | "eot" | "svg";
 
 /** Formats a browser loads with `FontFace`; EOT is loaded through the TrueType font it wraps. */
@@ -21,7 +18,8 @@ export interface Sample {
   text: string;
   referenceScale: number;
   referenceText?: string;
-  expect: "match" | "mismatch";
+  expect: "match" | "mismatch" | "diagnostic";
+  exactAdvance?: boolean;
   /** The source font kerns the text, so its width must differ from the sum of its characters. */
   kerned?: boolean;
 }
@@ -33,9 +31,13 @@ export interface Metrics {
   lineGap: number;
 }
 
-export interface FontCase {
+interface NamedCase {
   id: string;
   title: string;
+}
+
+export interface FontCase extends NamedCase {
+  kind: "font";
   engine: "icon" | "subset" | "convert";
   /** The option passed to `extract()`, for display. */
   option: string;
@@ -64,9 +66,48 @@ export interface BrowserCall {
   expected: CallResult;
 }
 
+export interface MergeCase extends NamedCase {
+  kind: "merge";
+  fonts: Record<string, string>;
+  samples: { text: string; expected: string | number; fonts?: string[] }[];
+}
+
+export type BrowserCase =
+  | FontCase
+  | MergeCase
+  | (NamedCase & { kind: "split" })
+  | (NamedCase & { kind: "browser"; calls: BrowserCall[] });
+
 export interface Manifest {
-  fontCases: FontCase[];
-  browserCalls: BrowserCall[];
+  revision: string | null;
+  cases: BrowserCase[];
+}
+
+/** One selection rule for generation, both runners and the manual page. */
+export function selectCases<T extends { id: string }>(cases: T[], requested: string[] = []): T[] {
+  const ids = new Set(cases.map(({ id }) => id));
+  if (
+    ids.size === 0 ||
+    ids.size !== cases.length ||
+    cases.some(({ id }) => typeof id !== "string" || !/^[a-z0-9-]+$/u.test(id))
+  ) {
+    throw new Error("Empty case list, invalid or duplicate case ID");
+  }
+  if (new Set(requested).size !== requested.length || requested.some((id) => !ids.has(id))) {
+    throw new Error("Unknown or duplicate case ID. Check generated/manifest.json");
+  }
+  return requested.length === 0 ? cases : cases.filter(({ id }) => requested.includes(id));
+}
+
+export interface Measurement {
+  expect: Sample["expect"];
+  size: number;
+  topShift: number;
+  widthDelta: number;
+  boxShift: number;
+  mismatch: number;
+  covered: number;
+  matches: boolean;
 }
 
 /** One check of a case in one browser; `detail` explains a failure. */
@@ -74,6 +115,7 @@ export interface CheckResult {
   name: string;
   passed: boolean;
   detail: string;
+  measurement?: Measurement;
 }
 
 export interface CaseResult {
@@ -84,5 +126,67 @@ export interface CaseResult {
 /** What the page exposes as `window.fontextE2E` once every requested case has run. */
 export interface PageResults {
   done: boolean;
+  selected: string[];
+  revision: string | null;
   cases: CaseResult[];
+}
+
+/** An empty, stale or partial response must fail even when it contains no failed checks. */
+export function caseResult(page: PageResults, id: string, revision: string | null): CaseResult {
+  const result = page.cases?.[0];
+  if (
+    page.done !== true ||
+    page.revision !== revision ||
+    !Array.isArray(page.selected) ||
+    !Array.isArray(page.cases) ||
+    page.selected.length !== 1 ||
+    page.selected[0] !== id ||
+    page.cases.length !== 1 ||
+    result?.id !== id ||
+    !Array.isArray(result.checks) ||
+    result.checks.length === 0 ||
+    result.checks.some(
+      (check) =>
+        typeof check?.name !== "string" ||
+        !check.name ||
+        typeof check.passed !== "boolean" ||
+        typeof check.detail !== "string",
+    )
+  ) {
+    throw new Error("Page returned missing, unexpected or incomplete checks");
+  }
+  return { id, checks: result.checks.map((check) => reportCheck(check)) };
+}
+
+const safe = (text: string): string =>
+  /(?:file:|(?:^|[^a-zA-Z0-9])\/[^/ ]+\/|[A-Za-z]:\\)/u.test(text) ? "Local path omitted" : text;
+
+/** Keep the report independent of DOM nodes, driver metadata and local file names in errors. */
+export function reportCheck({ name, passed, detail, measurement }: CheckResult): CheckResult {
+  const result: CheckResult = { name: safe(name), passed, detail: safe(detail) };
+  if (measurement) {
+    const { expect, size, topShift, widthDelta, boxShift, mismatch, covered, matches } =
+      measurement;
+    if (
+      !["match", "mismatch", "diagnostic"].includes(expect) ||
+      typeof matches !== "boolean" ||
+      ![size, topShift, widthDelta, boxShift, mismatch, covered].every((value) =>
+        Number.isFinite(value),
+      ) ||
+      covered <= 0
+    ) {
+      throw new Error("Page returned an invalid measurement");
+    }
+    result.measurement = {
+      expect,
+      size,
+      topShift,
+      widthDelta,
+      boxShift,
+      mismatch,
+      covered,
+      matches,
+    };
+  }
+  return result;
 }

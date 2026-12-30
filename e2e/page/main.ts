@@ -1,6 +1,13 @@
-import { BROWSER_ENTRY_CASE, type CaseResult, type Manifest, type PageResults } from "../manifest";
+import {
+  reportCheck,
+  selectCases,
+  type BrowserCase,
+  type Manifest,
+  type PageResults,
+} from "../manifest";
 import { runBrowserEntry } from "./browser-entry";
 import { type Check, runFontCase } from "./checks";
+import { runMergeCase } from "./merge";
 import { fetchJson } from "./fetch";
 import { renderCase, renderSummary } from "./report";
 import "./style.css";
@@ -10,7 +17,7 @@ declare global {
   var fontextE2E: PageResults | undefined;
 }
 
-const results: PageResults = { done: false, cases: [] };
+const results: PageResults = { done: false, cases: [], selected: [], revision: null };
 globalThis.fontextE2E = results;
 
 const summary = document.querySelector<HTMLElement>("#summary") as HTMLElement;
@@ -18,17 +25,18 @@ const cases = document.querySelector<HTMLElement>("#cases") as HTMLElement;
 document.querySelector("#agent")?.append(navigator.userAgent);
 
 /** `?case=a,b` runs only those cases, the way the Playwright spec opens the page. */
-const requested = new URLSearchParams(location.search).get("case")?.split(",");
-const isRequested = (id: string): boolean => !requested || requested.includes(id);
+const requested = new URLSearchParams(location.search)
+  .getAll("case")
+  .flatMap((value) => value.split(","));
 
 function record(id: string, title: string, subtitle: string, checks: Check[]): void {
-  results.cases.push({
-    id,
-    checks: checks.map(({ name, passed, detail }) => ({ name, passed, detail })),
-  } satisfies CaseResult);
+  if (checks.length === 0) {
+    checks.push({ name: "checks run", passed: false, detail: "No checks returned" });
+  }
+  results.cases.push({ id, checks: checks.map((check) => reportCheck(check)) });
   renderCase(cases, title, subtitle, checks);
   const all = results.cases.flatMap((result) => result.checks);
-  renderSummary(summary, all.length, all.filter((check) => !check.passed).length, true);
+  renderSummary(summary, all.length, all.filter((check) => !check.passed).length, !results.done);
 }
 
 async function checkRanges(): Promise<Check[]> {
@@ -63,32 +71,79 @@ async function checkRanges(): Promise<Check[]> {
   return checks;
 }
 
-async function run(): Promise<void> {
-  const manifest = (await fetchJson("generated/manifest.json")) as Manifest;
-  for (const fontCase of manifest.fontCases.filter(({ id }) => isRequested(id))) {
-    record(fontCase.id, fontCase.title, fontCase.option, await runFontCase(fontCase));
-  }
-  if (isRequested("split-css")) {
-    record("split-css", "Split fonts", "Generated CSS and unicode-range", await checkRanges());
-  }
-  if (isRequested(BROWSER_ENTRY_CASE)) {
-    const subtitle = "fontext/browser in this browser against the same calls in Node";
-    record(
-      BROWSER_ENTRY_CASE,
-      "Browser entry",
-      subtitle,
-      await runBrowserEntry(manifest.browserCalls),
-    );
+function runChecks(item: BrowserCase): Promise<Check[]> {
+  switch (item.kind) {
+    case "font": {
+      return runFontCase(item);
+    }
+    case "split": {
+      return checkRanges();
+    }
+    case "browser": {
+      return runBrowserEntry(item.calls);
+    }
+    case "merge": {
+      return runMergeCase(item);
+    }
+    default: {
+      throw new Error("Unknown case type");
+    }
   }
 }
 
+async function run(): Promise<void> {
+  const manifest = (await fetchJson("generated/manifest.json")) as Manifest;
+  results.revision = manifest.revision;
+  const selection = selectCases(manifest.cases, requested);
+  results.selected = selection.map((item) => item.id);
+  for (const item of selection) {
+    const before = new Set(document.fonts);
+    try {
+      const checks = await runChecks(item);
+      const subtitle = item.kind === "font" ? item.option : item.id;
+      record(item.id, item.title, subtitle, checks);
+    } catch (error) {
+      record(item.id, item.title, item.id, [pageFailure(error)]);
+    } finally {
+      for (const face of document.fonts) {
+        if (!before.has(face)) {
+          document.fonts.delete(face);
+        }
+      }
+    }
+  }
+}
+
+function pageFailure(error: unknown): Check {
+  const detail = error instanceof Error ? error.message : "Page error";
+  return { name: "page runs", passed: false, detail };
+}
+
+const download = document.querySelector<HTMLButtonElement>("#download") as HTMLButtonElement;
+download.addEventListener("click", () => {
+  const link = document.createElement("a");
+  link.download = "fontext-browser.json";
+  const report = { runner: "manual", time: new Date().toISOString(), ...results };
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+  );
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
+
+function onPageError(): void {
+  record("page", "Page error", "", [pageFailure(new Error("Uncaught page error"))]);
+}
+
+globalThis.addEventListener("error", onPageError);
+globalThis.addEventListener("unhandledrejection", onPageError);
 run()
   .catch((error: unknown) => {
-    const detail = error instanceof Error ? error.message : String(error);
-    record("page", "Page error", detail, [{ name: "page runs", passed: false, detail }]);
+    record("page", "Page error", "", [pageFailure(error)]);
   })
   .finally(() => {
     const all = results.cases.flatMap((result) => result.checks);
     renderSummary(summary, all.length, all.filter((check) => !check.passed).length, false);
     results.done = true;
+    download.disabled = false;
   });

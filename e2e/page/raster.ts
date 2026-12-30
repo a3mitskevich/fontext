@@ -28,8 +28,10 @@ export interface Drawing {
 export interface Comparison {
   mismatch: number;
   covered: number;
-  /** The largest distance between matching sides of the ink boxes; 0 when both are blank. */
+  /** The largest distance between matching sides of the ink boxes; Infinity for a blank. */
   boxShift: number;
+  /** Output top minus source top, positive down. */
+  topShift: number | null;
   reference: Drawing;
   output: Drawing;
 }
@@ -60,7 +62,9 @@ export const fontOf = (family: string, size: number): string => `${size}px "${fa
 export function measure(family: string, size: number, text: string): TextMetrics {
   const context = newContext(1);
   context.font = fontOf(family, size);
-  return context.measureText(text);
+  const metrics = context.measureText(text);
+  context.canvas.width = 0;
+  return metrics;
 }
 
 /** Width a drawing of `text` needs, so both drawings of a comparison share one canvas size. */
@@ -122,7 +126,12 @@ export function compare(reference: Drawing, output: Drawing): Comparison {
     mismatch +=
       (inOutput && nearReference[index] === 0) || (inReference && nearOutput[index] === 0) ? 1 : 0;
   }
-  return { mismatch, covered, boxShift: boxShift(reference, output), reference, output };
+  const a = inkBox(reference);
+  const b = inkBox(output);
+  const topShift = a && b ? b[1] - a[1] : null;
+  const boxShift =
+    a && b ? Math.max(...a.map((side, index) => Math.abs(side - b[index]))) : Infinity;
+  return { mismatch, covered, boxShift, topShift, reference, output };
 }
 
 /** Left, top, right and bottom of the covered pixels, or null for a blank drawing. */
@@ -142,15 +151,7 @@ function inkBox({ canvas, mask }: Drawing): number[] | null {
   return box[0] === Infinity ? null : box;
 }
 
-function boxShift(reference: Drawing, output: Drawing): number {
-  const [referenceBox, outputBox] = [inkBox(reference), inkBox(output)];
-  if (!referenceBox || !outputBox) {
-    return referenceBox === outputBox ? 0 : Infinity;
-  }
-  return Math.max(...referenceBox.map((side, index) => Math.abs(side - outputBox[index])));
-}
-
-/** Share of covered pixels too far from the other drawing; two blank drawings match. */
+/** Share of covered pixels too far from the other drawing. Callers check for blank drawings separately. */
 export const mismatchRatio = ({ mismatch, covered }: Comparison): number =>
   covered === 0 ? 0 : mismatch / covered;
 
