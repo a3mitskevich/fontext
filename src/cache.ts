@@ -30,13 +30,19 @@ async function runtimeKey() {
     .update(woff2)
     .digest();
 }
-let runtime: Promise<Buffer> | undefined;
+// Keep only the digest. A settled promise can retain the first request's async context.
+let runtime: Buffer | undefined;
 
 // A fresh view makes the key independent of shared references and unrelated backing bytes.
 const bytesOf = (input: unknown) => toBuffer(input as FontInput).subarray();
 
 // Only plain data can be replayed. Skip getters, inherited options and transform callbacks.
 function plain(value: unknown, topLevel = false): unknown {
+  if (typeof value === "string") {
+    // V8 can serialize equal strings differently after slicing a two-byte string.
+    // Round-trip the code units, including any unpaired surrogates.
+    return Buffer.from(value, "utf16le").toString("utf16le");
+  }
   if (typeof value === "function" || types.isProxy(value)) {
     throw new TypeError("Uncacheable option");
   }
@@ -136,14 +142,9 @@ export function createFontCache(directory: string): FontCache {
     async function lookup(snapshot: Buffer): Promise<Result> {
       let key: string;
       try {
-        runtime ??= runtimeKey();
-        key = createHash("sha256")
-          .update(await runtime)
-          .update(operation)
-          .update(snapshot)
-          .digest("hex");
+        runtime ??= await runtimeKey();
+        key = createHash("sha256").update(runtime).update(operation).update(snapshot).digest("hex");
       } catch {
-        runtime = undefined;
         return run(...(deserialize(snapshot) as Args));
       }
       const file = path.join(entries, key);

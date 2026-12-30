@@ -157,6 +157,16 @@ test("keys missing characters by text, options and font content", async () => {
   expect(entries()).toHaveLength(4);
 });
 
+test("equal strings share a key without replacing unmatched UTF-16 surrogates", async () => {
+  const text = "ABCDEFGHIJKLMNO0123456789ABCDEFGHIJKLMNO";
+  await cache.findMissingCodePoints(scriptsFont, text);
+  await cache.findMissingCodePoints(scriptsFont, `Ω${text}`.slice(1));
+  expect(entries()).toHaveLength(1);
+  await cache.findMissingCodePoints(scriptsFont, "\ud800");
+  await cache.findMissingCodePoints(scriptsFont, "\ufffd");
+  expect(entries()).toHaveLength(3);
+});
+
 test("skips transforms, custom options and failed calls, including a removed option", async () => {
   const { createFontCache } = await load();
   expect(() => createFontCache(" ")).toThrow("cacheDir");
