@@ -49,6 +49,54 @@ when unsupported. A complete report contains 216 checks with seven widths each.
 Success means all fonts loaded and all 1,512 widths were positive and finite.
 `merge-rtl` still fails if the output advances differ from the source by 0.5px or more.
 
+### Real Latin, Hebrew and donor pairs
+
+The [Rubik subset and IBM Plex Sans](../assets/corpus/README.md) both use 1000 units
+per em. Run both cases together to keep the strict checks and measurements in one report.
+
+```sh
+# Installed Safari on macOS, after the setup above
+npm run test:e2e:safari -- merge-real-kerning merge-real-diagnostics
+
+# Playwright with the three browser builds installed
+npm run e2e:build
+npx playwright test e2e/merge.e2e.ts --project=chromium --project=firefox --project=webkit --workers=3 -g Rubik
+```
+
+For manual testing, run `npm run test:e2e:manual` and append
+`?case=merge-real-kerning,merge-real-diagnostics` to the local URL.
+Save the JSON before switching browsers.
+
+`merge-real-kerning` checks 97 advances at 1000px with the same strict 0.5px bound.
+The [source checks](../test/corpus.spec.ts) read the legacy pairs and check GPOS
+with kerning enabled and disabled. The donor alone supplies T, o, U+0301 and
+Cyrillic Г and А. Removing GPOS from the merge should remove their adjustments.
+
+| Source        | Text in logical order                   | Unadjusted width |                 Adjustment in font units |
+| ------------- | --------------------------------------- | ---------------: | ---------------------------------------: |
+| Rubik         | AW / AV                                 |      1472 / 1327 |                                −34 / −47 |
+| Rubik         | Bet then lamed (U+05D1 U+05DC), reverse |             1077 | −34 in visual-order `kern`, 0 in reverse |
+| IBM Plex Sans | To / oT / T + U+0301 + o                |             1132 |                          −65 / −70 / −65 |
+| IBM Plex Sans | ГА (U+0413 U+0410)                      |             1140 |                                      −83 |
+
+`merge-real-diagnostics` measures the same 17 fonts at 1000, 40 and 16px with
+the directions and modes of `merge-kerning`. A pass means 459 complete checks
+and 2,916 positive finite widths. Each row covers only the text its font maps.
+Start with `1000px inherit normal`, then compare both directions on the same device.
+If `observedKerning` is `null`, the requested mode cannot confirm a change in Canvas.
+
+- Compare `rubikKern` with `fromKernMerge` and `fromKernSubset`. The controls
+  `mergeOnlyKern`, `mergeOnlyGPOS` and `mergeNeither` isolate the tables of that merge.
+  Compare the donor pairs with `plexGPOS` and `plexNoGPOS`.
+- Compare `rubikGPOS` with `fromGPOSMerge` and `fromGPOSSubset`. Rubik's own
+  GPOS uses only `DFLT`. Conversion of legacy pairs adds an explicit `hebr` script.
+- Compare `rubikBoth` with `fromBothMerge`, `fromBothSubset` and the plain subset
+  `fromBothNoDonor`. In Playwright 1.63 on Linux, all three engines measured
+  bet then lamed at about 1043px in the source and merge, and 1077px in both
+  subsets. The subsets retain GPOS and lose `kern`. This difference is diagnostic.
+  Chromium also measured AV at 1281px with legacy kerning alone and 1280px
+  after conversion. AW gives an even adjustment for the strict legacy check.
+
 ## Other ways to run the same cases
 
 - `npm run test:e2e:browsers` runs Playwright Chromium, Firefox and WebKit.

@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import * as hb from "harfbuzzjs";
+import { FontIo, Ot } from "ot-builder";
 import { describe, expect, it } from "vitest";
 import { decompress } from "wawoff2";
 import type { SubsetOption } from "../src";
 import { extract } from "./setup";
+import { readKernPairs } from "./ttf-utils";
 
 const directory = join(import.meta.dirname, "../assets/corpus");
 const read = (file: string) => readFileSync(join(directory, file));
@@ -39,6 +41,10 @@ function shape(font: hb.Font, text: string, disable?: string) {
   });
 }
 
+function width(face: hb.Font, text: string, disable?: string) {
+  return shape(face, text, disable).reduce((sum, g) => sum + (g.xAdvance ?? 0), 0);
+}
+
 async function subset(bytes: Buffer, characters: string, options: Partial<SubsetOption> = {}) {
   const { ttf } = await extract(bytes, {
     fontName: "Sample",
@@ -58,6 +64,50 @@ describe("open font corpus", () => {
       (file) => `${createHash("sha256").update(read(file)).digest("hex")}  ${file}`,
     );
     expect(sums.toSorted()).toEqual(read("SHA256SUMS").toString().trim().split("\n").toSorted());
+  });
+
+  it("pins the primary and donor pairs used by the browser kerning checks", () => {
+    const rubik = read("Rubik-Kerning.ttf");
+    const primary = open(rubik);
+    const donor = open(plex);
+    expect([primary.face.upem, donor.face.upem]).toEqual([1000, 1000]);
+    // This HarfBuzz build ignores legacy kern. Read its visual-order pairs directly.
+    const codes = [...primary.face.collectUnicodes()];
+    expect(String.fromCodePoint(...codes)).toBe("AVWבל");
+    const glyphs = new Map(codes.map((cp) => [primary.nominalGlyph(cp), String.fromCodePoint(cp)]));
+    expect(
+      readKernPairs(rubik).map(([l, r, value]) => [glyphs.get(l), glyphs.get(r), value]),
+    ).toEqual([
+      ["A", "V", -47],
+      ["A", "W", -34],
+      ["V", "A", -47],
+      ["W", "A", -34],
+      ["ל", "ב", -34],
+    ]);
+    // Rubik has a Hebrew pair in DFLT but no dedicated hebr script.
+    const font = FontIo.readFont(FontIo.readSfntOtf(rubik), Ot.ListGlyphStoreFactory);
+    const lamed = font.cmap?.unicode.get(0x05_dc);
+    const bet = font.cmap?.unicode.get(0x05_d1);
+    expect.assert(font.gpos);
+    const rtl = font.gpos.lookups[1];
+    expect.assert(lamed);
+    expect.assert(bet);
+    expect.assert(rtl.type === Ot.Gpos.LookupType.Pair);
+    expect([...font.gpos.scripts.keys()]).toEqual(["DFLT"]);
+    expect(rtl.adjustments.get(lamed, bet)?.[0]).toMatchObject({ dWidth: -34, dX: -34 });
+
+    expect(readKernPairs(plex)).toEqual([]);
+    for (const [face, text, plain, adjustment] of [
+      [primary, "AV", 1327, -47],
+      [primary, "AW", 1472, -34],
+      [donor, "To", 1132, -65],
+      [donor, "oT", 1132, -70],
+      [donor, "T\u0301o", 1132, -65],
+      [donor, "ГА", 1140, -83],
+    ] as const) {
+      expect(width(face, text, "kern")).toBe(plain);
+      expect(width(face, text)).toBe(plain + adjustment);
+    }
   });
 
   it("preserves Source Sans 3 cubic outlines and ff through WOFF2 and back", async () => {

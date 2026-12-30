@@ -1,12 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  caseResult,
-  kerningRows,
-  kerningTexts,
-  ranges,
-  reportCheck,
-  selectCases,
-} from "../e2e/manifest.ts";
+import { caseResult, kerningRowsFor, ranges, reportCheck, selectCases } from "../e2e/manifest.ts";
 import { runSession, safariCases } from "../e2e/safari.mjs";
 
 // Exercise the actual Playwright registrations without building fonts, a server or a Mac.
@@ -41,16 +34,18 @@ const check = {
   },
 };
 const input = { id: "x", kind: "split" };
-const kerningCase = {
-  id: "merge-kerning",
-  title: "Kerning diagnostics",
-  kind: "kerning",
-  fonts: Object.fromEntries(kerningRows.map(({ font }) => [font, `${font}.ttf`])),
-};
-cases.push(kerningCase);
+function diagnostic(id, profile) {
+  const rows = kerningRowsFor({ profile });
+  const fonts = Object.fromEntries(rows.map(({ font }) => [font, `${font}.ttf`]));
+  return { id, title: id, kind: "kerning", profile, fonts };
+}
+const kerningCase = diagnostic("merge-kerning");
+const realCase = diagnostic("merge-real-diagnostics", "rubik");
+cases.push(kerningCase, realCase);
 const pass = (name) => ({ name, passed: true, detail: "" });
 function checksFor(id) {
-  switch (cases.find((item) => item.id === id)?.kind) {
+  const item = cases.find((entry) => entry.id === id);
+  switch (item?.kind) {
     case "browser": {
       return [pass("fontext/browser loads"), pass("browser entry createFont")];
     }
@@ -58,14 +53,14 @@ function checksFor(id) {
       return [pass('source advance "AV"')];
     }
     case "kerning": {
-      return kerningRows.map(({ name, direction, kerning, size }) => ({
+      return kerningRowsFor(item).map(({ name, direction, kerning, size, texts }) => ({
         name,
         passed: true,
         detail: "",
         kerning: {
           observedDirection: direction,
           observedKerning: kerning,
-          widths: Object.fromEntries(kerningTexts.map((text) => [text, size])),
+          widths: Object.fromEntries(texts.map((text) => [text, size])),
         },
       }));
     }
@@ -77,6 +72,7 @@ function checksFor(id) {
     }
   }
 }
+const realRow = (font) => checksFor(realCase.id).find((c) => c.name.startsWith(`${font} `));
 const page = (id) => ({
   done: true,
   revision: "head",
@@ -137,6 +133,7 @@ describe("shared browser checks", () => {
     [[{ id: "empty-merge", kind: "merge", samples: [] }], []],
     [[{ ...kerningCase, fonts: { source: "source.ttf" } }], []],
     [[{ ...kerningCase, fonts: { ...kerningCase.fonts, merged: "source.ttf" } }], []],
+    [[{ ...realCase, fonts: { ...realCase.fonts, plexGPOS: undefined } }], []],
     [[{ ...cases[3], samples: [...cases[3].samples, { text: "fi", fonts: [] }] }], []],
     [[cases[0], cases[0]], []],
     [cases, [""]],
@@ -164,13 +161,26 @@ describe("shared browser checks", () => {
     expect(() => caseResult(response, cases[0], "head")).toThrow(/invalid measurement/u);
   });
 
-  it("keeps all kerning measurements in the Safari report", async () => {
-    const { report, promise } = run(sessionRequest(), [kerningCase]);
+  it.each([
+    [kerningCase, 216, 1512],
+    [realCase, 459, 2916],
+  ])("keeps all $0.id measurements in the Safari report", async (item, rows, widths) => {
+    const { report, promise } = run(sessionRequest(), [item]);
     await promise;
     const { checks } = report.cases[0];
-    expect(checks).toEqual(checksFor(kerningCase.id));
-    expect(new Set(checks.map(({ name }) => name)).size).toBe(216);
-    expect(checks.flatMap(({ kerning }) => Object.values(kerning.widths))).toHaveLength(1512);
+    expect(checks).toEqual(checksFor(item.id));
+    expect(new Set(checks.map(({ name }) => name)).size).toBe(rows);
+    expect(checks.flatMap(({ kerning }) => Object.values(kerning.widths))).toHaveLength(widths);
+  });
+
+  it("requires only covered pairs for each font in the real case", () => {
+    expect(Object.keys(realRow("rubikKern").kerning.widths)).toEqual(["AV", "AW", "בל", "לב"]);
+    expect(Object.keys(realRow("plexGPOS").kerning.widths)).toEqual(["To", "oT", "T\u0301o", "ГА"]);
+    for (const text of ["בל", "T\u0301o"]) {
+      const merged = realRow("fromKernMerge");
+      delete merged.kerning.widths[text];
+      expect(() => reportCheck(merged)).toThrow(/invalid kerning/u);
+    }
   });
 
   it("rejects partial, reordered or invalid kerning measurements", () => {
