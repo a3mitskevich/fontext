@@ -163,6 +163,30 @@ async function buildFontCase(definition) {
   };
 }
 
+/**
+ * WebKit measures NBSP with a fallback when U+0020 is missing. Compare the same selection
+ * across formats here and check the font metrics independently in woff2-empty.spec.ts.
+ */
+async function buildNbspCase() {
+  const id = "merge-nbsp";
+  const result = await extract(SOURCES.plex.bytes, {
+    fontName: "Spaces",
+    engine: "subset",
+    preset: "web-font",
+    characters: "\u00a0ش",
+    donor: { input: SOURCES.sil.bytes, characters: "" },
+    split: "scripts",
+  });
+  const chunk = writeOutputs(`${id}/common`, { woff2: result.chunks[0].woff2 });
+  return {
+    kind: "merge",
+    id,
+    title: "NBSP only after donor filtering: WOFF2 and its script chunk match the subset TTF",
+    fonts: { ...writeOutputs(id, result), chunk: chunk.woff2 },
+    samples: [{ text: "\u00a0", expected: "ttf", fonts: ["woff", "woff2", "chunk"] }],
+  };
+}
+
 async function callBrowserEntry(bytes, call) {
   try {
     if (call.name === "findLigaturesByRaws") {
@@ -239,6 +263,7 @@ const cases = selectCases([
     calls: await buildBrowserCalls(),
   },
   ...mergeCases,
+  await buildNbspCase(),
 ]);
 const git = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" });
 const revision = git.status === 0 ? git.stdout.trim() : null;
