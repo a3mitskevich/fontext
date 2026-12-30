@@ -84,7 +84,7 @@ export interface Manifest {
 }
 
 /** One selection rule for generation, both runners and the manual page. */
-export function selectCases<T extends { id: string }>(cases: T[], requested: string[] = []): T[] {
+export function selectCases(cases: BrowserCase[], requested: string[] = []): BrowserCase[] {
   const ids = new Set(cases.map(({ id }) => id));
   if (
     ids.size === 0 ||
@@ -92,6 +92,15 @@ export function selectCases<T extends { id: string }>(cases: T[], requested: str
     cases.some(({ id }) => typeof id !== "string" || !/^[a-z0-9-]+$/u.test(id))
   ) {
     throw new Error("Empty case list, invalid or duplicate case ID");
+  }
+  for (const item of cases) {
+    // Successful font/module loads alone must never count as a run.
+    if (item.kind !== "split") {
+      const checks = item.kind === "browser" ? item.calls : item.samples;
+      if (!Array.isArray(checks) || checks.length === 0) {
+        throw new Error(`No checks defined for case ${item.id}`);
+      }
+    }
   }
   if (new Set(requested).size !== requested.length || requested.some((id) => !ids.has(id))) {
     throw new Error("Unknown or duplicate case ID. Check generated/manifest.json");
@@ -131,8 +140,56 @@ export interface PageResults {
   cases: CaseResult[];
 }
 
+/** A load check alone says nothing about shaping or browser API results. */
+function complete(item: BrowserCase, checks: CheckResult[]): boolean {
+  if (item.kind === "browser") {
+    return checks.length === item.calls.length + 1;
+  }
+  if (item.kind === "merge") {
+    const count = Object.keys(item.fonts).length;
+    return (
+      checks.length ===
+      item.samples.reduce((sum, sample) => sum + (sample.fonts?.length ?? count), 0)
+    );
+  }
+  if (item.kind === "font") {
+    const formats = Object.keys(item.outputs);
+    return (
+      formats.length > 0 &&
+      formats.every((format) => {
+        if (format === "svg") {
+          return checks.some((check) => check.name.startsWith("svg glyph "));
+        }
+        const shapes = checks.filter(
+          (check) => check.measurement && check.name.startsWith(`${format} `),
+        );
+        return (
+          shapes.length === item.samples.length &&
+          item.samples.every((sample, index) => {
+            const measurement = shapes[index].measurement;
+            if (!measurement || measurement.expect !== sample.expect) {
+              return false;
+            }
+            return (
+              sample.expect === "diagnostic" ||
+              (measurement.matches === (sample.expect === "match") &&
+                (!sample.exactAdvance || measurement.widthDelta === 0))
+            );
+          })
+        );
+      })
+    );
+  }
+  return true;
+}
+
 /** An empty, stale or partial response must fail even when it contains no failed checks. */
-export function caseResult(page: PageResults, id: string, revision: string | null): CaseResult {
+export function caseResult(
+  page: PageResults,
+  item: BrowserCase,
+  revision: string | null,
+): CaseResult {
+  const { id } = item;
   const result = page.cases?.[0];
   if (
     page.done !== true ||
@@ -151,7 +208,8 @@ export function caseResult(page: PageResults, id: string, revision: string | nul
         !check.name ||
         typeof check.passed !== "boolean" ||
         typeof check.detail !== "string",
-    )
+    ) ||
+    (result.checks.every((check) => check.passed) && !complete(item, result.checks))
   ) {
     throw new Error("Page returned missing, unexpected or incomplete checks");
   }
@@ -159,7 +217,9 @@ export function caseResult(page: PageResults, id: string, revision: string | nul
 }
 
 const safe = (text: string): string =>
-  /(?:file:|(?:^|[^a-zA-Z0-9])\/[^/ ]+\/|[A-Za-z]:\\)/u.test(text) ? "Local path omitted" : text;
+  /(?:file:|~\/|(?:^|[^a-zA-Z0-9])\/[^/ ]+\/|[A-Za-z]:\\|\b(?:user|config)=)/iu.test(text)
+    ? "Local detail omitted"
+    : text;
 
 /** Keep the report independent of DOM nodes, driver metadata and local file names in errors. */
 export function reportCheck({ name, passed, detail, measurement }: CheckResult): CheckResult {

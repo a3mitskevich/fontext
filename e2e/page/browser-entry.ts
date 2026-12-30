@@ -33,15 +33,16 @@ async function invoke(
   }
 }
 
-const preview = (result: CallResult): string => JSON.stringify(result).slice(0, 300);
+// Compare errors verbatim, but never export exception messages from the browser or Node.
+const outcome = (result: CallResult): string => ("error" in result ? "an error" : "a value");
 
 /** Runs `fontext/browser` in this browser and compares each result with the one from Node. */
 export async function runBrowserEntry(calls: BrowserCall[]): Promise<Check[]> {
   let entry: BrowserEntry;
   try {
     entry = await import("fontext/browser");
-  } catch (error) {
-    return [{ name: "fontext/browser loads", passed: false, detail: messageOf(error) }];
+  } catch {
+    return [{ name: "fontext/browser loads", passed: false, detail: "Import failed" }];
   }
   const checks: Check[] = [{ name: "fontext/browser loads", passed: true, detail: "" }];
   for (const call of calls) {
@@ -55,14 +56,16 @@ async function callCheck(entry: BrowserEntry, call: BrowserCall): Promise<Check>
   let data: Uint8Array;
   try {
     data = new Uint8Array(await fetchBytes(call.input));
-  } catch (error) {
-    return { name, passed: false, detail: messageOf(error) };
+  } catch {
+    return { name, passed: false, detail: "Cannot fetch the input" };
   }
   const actual = await invoke(entry, data, call);
   const passed = JSON.stringify(actual) === JSON.stringify(call.expected);
   return {
     name,
     passed,
-    detail: passed ? "same as Node" : `got ${preview(actual)}, Node gave ${preview(call.expected)}`,
+    detail: passed
+      ? "same as Node"
+      : `Results differ. Browser returned ${outcome(actual)}, Node returned ${outcome(call.expected)}`,
   };
 }

@@ -41,8 +41,6 @@ const EOT_FONT_DATA_SIZE_OFFSET = 4;
 
 const pass = (name: string, detail = ""): Check => ({ name, passed: true, detail });
 const fail = (name: string, detail: string): Check => ({ name, passed: false, detail });
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 /** The TrueType font an EOT wraps: its last FontDataSize bytes, stored uncompressed by ttf2eot. */
 function eotPayload(eot: ArrayBuffer): ArrayBuffer {
@@ -56,8 +54,6 @@ function eotPayload(eot: ArrayBuffer): ArrayBuffer {
   }
   return eot.slice(eotSize - fontDataSize);
 }
-
-const quoted = (text: string): string => JSON.stringify(text);
 
 function shapeCheck(
   name: string,
@@ -119,7 +115,7 @@ function sampleChecks(label: string, family: string, reference: string, sample: 
   );
   const checks = [
     shapeCheck(
-      `${label} shape ${quoted(sample.text)}`,
+      `${label} shape ${JSON.stringify(sample.text)}`,
       sample,
       comparison,
       outputAdvance - referenceAdvance,
@@ -128,7 +124,7 @@ function sampleChecks(label: string, family: string, reference: string, sample: 
   if (sample.expect === "match" || (sample.expect === "mismatch" && sample.exactAdvance)) {
     checks.push(
       advanceCheck(
-        `${label} advance ${quoted(sample.text)}`,
+        `${label} advance ${JSON.stringify(sample.text)}`,
         outputAdvance,
         referenceAdvance,
         sample.exactAdvance ? 0 : ADVANCE_TOLERANCE_PX,
@@ -140,7 +136,7 @@ function sampleChecks(label: string, family: string, reference: string, sample: 
 
 /** The source font must kern the sample in this browser, or the width check can't see lost kerning. */
 function kerningCheck(reference: string, sample: Sample): Check {
-  const name = `source kerns ${quoted(sample.text)}`;
+  const name = `source kerns ${JSON.stringify(sample.text)}`;
   const whole = measure(reference, FONT_SIZE, sample.text).width;
   const parts = [...sample.text].reduce(
     (sum, char) => sum + measure(reference, FONT_SIZE, char).width,
@@ -197,8 +193,8 @@ async function formatChecks(
   try {
     const data = await fetchBytes(path);
     await loadFace(family, format === "eot" ? eotPayload(data) : data);
-  } catch (error) {
-    return [fail(`${label} loads`, messageOf(error))];
+  } catch {
+    return [fail(`${label} loads`, "Cannot fetch or decode the font")];
   }
   return [
     pass(`${label} loads`),
@@ -225,7 +221,7 @@ function svgGlyphCheck(
   reference: string,
   sample: Sample,
 ): Check[] {
-  const name = `svg glyph ${quoted(sample.text)}`;
+  const name = `svg glyph ${JSON.stringify(sample.text)}`;
   const glyph = glyphs.find((element) => element.getAttribute("unicode") === sample.text);
   if (!glyph) {
     return [fail(name, "no <glyph> element has this unicode")];
@@ -258,13 +254,13 @@ async function svgChecks(fontCase: FontCase, reference: string): Promise<Check[]
   let text: string;
   try {
     text = await fetchText(fontCase.outputs.svg);
-  } catch (error) {
-    return [fail("svg loads", messageOf(error))];
+  } catch {
+    return [fail("svg loads", "Cannot fetch the SVG font")];
   }
   const document = new DOMParser().parseFromString(text, "image/svg+xml");
   const error = document.querySelector("parsererror");
   if (error) {
-    return [fail("svg is well-formed XML", error.textContent ?? "parser error")];
+    return [fail("svg is well-formed XML", "XML parser error")];
   }
   const glyphs = [...document.querySelectorAll("glyph")];
   const unitsPerEm = Number(document.querySelector("font-face")?.getAttribute("units-per-em"));
@@ -283,15 +279,22 @@ export async function runFontCase(fontCase: FontCase): Promise<Check[]> {
   const reference = `ref-${fontCase.id}`;
   try {
     await loadFace(reference, await fetchBytes(fontCase.reference));
-  } catch (error) {
-    return [fail("source font loads", messageOf(error))];
+  } catch {
+    return [fail("source font loads", "Cannot fetch or decode the font")];
   }
   const checks: Check[] = fontCase.samples
     .filter((sample) => sample.kerned)
     .map((sample) => kerningCheck(reference, sample));
-  for (const format of LOADABLE_FORMATS) {
-    checks.push(...(await formatChecks(fontCase, format, reference)));
+  for (const format of [...LOADABLE_FORMATS, "svg"] as const) {
+    try {
+      const result =
+        format === "svg"
+          ? await svgChecks(fontCase, reference)
+          : await formatChecks(fontCase, format, reference);
+      checks.push(...result);
+    } catch {
+      checks.push(fail(`${format} renders`, "Cannot measure or draw the sample"));
+    }
   }
-  checks.push(...(await svgChecks(fontCase, reference)));
   return checks;
 }
