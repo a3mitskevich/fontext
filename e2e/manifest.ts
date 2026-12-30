@@ -94,6 +94,12 @@ export function selectCases(cases: BrowserCase[], requested: string[] = []): Bro
     throw new Error("Empty case list, invalid or duplicate case ID");
   }
   for (const item of cases) {
+    if (
+      item.kind === "merge" &&
+      item.samples?.some((s) => (s.fonts ?? Object.keys(item.fonts)).length === 0)
+    ) {
+      throw new Error(`No target fonts for merge case ${item.id}`);
+    }
     // Successful font/module loads alone must never count as a run.
     if (item.kind !== "split") {
       const checks = item.kind === "browser" ? item.calls : item.samples;
@@ -173,7 +179,8 @@ export function sampleNames(label: string, sample: Sample) {
 /** Validate the actual assertions in order, not just their number or the font loads. */
 export function complete(item: BrowserCase, checks: CheckResult[]): boolean {
   const names = (expected: string[]): boolean =>
-    checks.length === expected.length && expected.every((name, i) => checks[i].name === name);
+    checks.length === expected.length &&
+    expected.every((name, i) => checks[i].name === name || checks[i].name === safe(name));
   if (item.kind === "split") {
     return names(ranges.map((range) => range.name));
   }

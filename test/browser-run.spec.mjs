@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { caseResult, ranges, selectCases } from "../e2e/manifest.ts";
+import { caseResult, ranges, reportCheck, selectCases } from "../e2e/manifest.ts";
 import { runSession, safariCases } from "../e2e/safari.mjs";
 
 // Exercise the actual Playwright registrations without building fonts, a server or a Mac.
@@ -109,6 +109,7 @@ describe("shared browser checks", () => {
     [[{ id: "browser-entry", kind: "browser", calls: [] }], []],
     [[{ id: "empty-font", kind: "font", samples: [] }], []],
     [[{ id: "empty-merge", kind: "merge", samples: [] }], []],
+    [[{ ...cases[3], samples: [...cases[3].samples, { text: "fi", fonts: [] }] }], []],
     [[cases[0], cases[0]], []],
     [cases, [""]],
     [cases, ["case-1", "unknown"]],
@@ -119,7 +120,6 @@ describe("shared browser checks", () => {
 
   it.each([
     { done: false },
-    { cases: [{ id: "x", checks: [{ ...check, measurement: { covered: 0 } }] }] },
     { revision: "old" },
     { selected: [] },
     { cases: [] },
@@ -128,6 +128,22 @@ describe("shared browser checks", () => {
     { cases: [{ id: "x", checks: [{ ...check, passed: "false" }] }] },
   ])("rejects a stale, empty or malformed page %#", (change) => {
     expect(() => caseResult({ ...page("x"), ...change }, input, "head")).toThrow(/Page/u);
+  });
+
+  it("rejects an otherwise valid measurement with no covered pixels", () => {
+    const response = page(cases[0].id);
+    response.cases[0].checks[1] = { ...check, measurement: { ...check.measurement, covered: 0 } };
+    expect(() => caseResult(response, cases[0], "head")).toThrow(/invalid measurement/u);
+  });
+
+  it("accepts a path-like sample after the page redacts its name", () => {
+    const item = { ...cases[0], samples: [{ text: "/A/V", expect: "match" }] };
+    const response = page(item.id);
+    response.cases[0].checks = response.cases[0].checks.map((entry) =>
+      reportCheck({ ...entry, name: entry.name.replace("AV", "/A/V") }),
+    );
+    expect(caseResult(response, item, "head")).toEqual(response.cases[0]);
+    expect(JSON.stringify(response)).not.toContain("/A/V");
   });
 
   it("rejects a successful font load without its required raster measurements", () => {

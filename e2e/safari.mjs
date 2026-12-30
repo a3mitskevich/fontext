@@ -144,35 +144,26 @@ export async function runSession(request, baseUrl, { cases, report, save }, sign
   }
 }
 
-export async function runSafari(run) {
+export async function runSafari(run, interrupted) {
   const { report } = run;
   const controller = new AbortController();
   const abort = () => controller.abort();
-  const interrupt = () => {
-    report.error = "Safari run interrupted";
-    abort();
-  };
+  const signal = AbortSignal.any([controller.signal, interrupted]);
   const server = new Worker(new URL("preview.mjs", import.meta.url), { execArgv: [] });
   server.once("error", abort);
   server.once("exit", abort);
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", interrupt);
   let driver;
   try {
     const [baseUrl] = await once(server, "message", {
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     });
     const port = await freePort();
     driver = spawn(DRIVER_PATH, ["--port", String(port)], { stdio: "ignore" });
     driver.once("error", abort);
     driver.once("exit", abort);
     const request = webdriver.bind(null, port);
-    await waitForDriver(
-      request,
-      driver,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
-    );
-    await runSession(request, baseUrl, run, controller.signal);
+    await waitForDriver(request, driver, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+    await runSession(request, baseUrl, run, signal);
   } catch (error) {
     report.error ??= driver
       ? `Cannot start safaridriver. ${SETUP_HELP}`
@@ -194,8 +185,6 @@ export async function runSafari(run) {
       }
     } finally {
       await server.terminate();
-      process.off("SIGINT", interrupt);
-      process.off("SIGTERM", interrupt);
     }
   }
 }
