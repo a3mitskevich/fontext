@@ -8,6 +8,8 @@
  * with the deltas applied by hand instead of by HarfBuzz.
  */
 
+import { corpusCases } from "./corpus.mjs";
+
 const char = (codePoint) => String.fromCodePoint(codePoint);
 
 // The legacy kern table of the text font kerns these pairs, see test/kerning.spec.ts
@@ -136,7 +138,8 @@ const SUBSET_CASES = [
       sample("home"),
       sample("search"),
       sample("home search"),
-      sample("more", { expect: "mismatch" }),
+      // The letters of the missing ligature are blank. Keep ink on both sides of the control.
+      sample("home more", { expect: "mismatch" }),
     ],
   },
   {
@@ -230,7 +233,12 @@ const CONVERT_CASES = [
   },
 ];
 
-export const FONT_CASES = [...ICON_CASES, ...SUBSET_CASES, ...CONVERT_CASES];
+export const FONT_CASES = [
+  ...ICON_CASES,
+  ...SUBSET_CASES,
+  ...CONVERT_CASES,
+  ...corpusCases(sample),
+];
 
 /** Label, source key and file name of each input of the browser entry calls. */
 export const BROWSER_INPUTS = [

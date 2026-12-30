@@ -1,145 +1,70 @@
-/**
- * Runs the browser checks in the Safari installed on this Mac through safaridriver, which ships
- * with macOS. Playwright can't drive Safari itself, only its own WebKit build.
- * Run `npm run test:e2e:safari` (it builds the page first); pass case ids to run only those.
- * Once per Mac: Safari > Settings > Advanced > "Show features for web developers", then
- * Settings > Developer > "Allow remote automation".
- */
+/** Start a fresh report before building, including when the build or driver fails. */
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import { preview } from "vite";
+const path = "test-results/safari.json";
+const report = {
+  runner: "safaridriver",
+  startedAt: new Date().toISOString(),
+  status: "running",
+  revision: null,
+  macOS: null,
+  safari: null,
+  selected: [],
+  cases: [],
+};
+const save = () => writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`);
+mkdirSync("test-results", { recursive: true });
+save();
+process.exitCode = 1;
 
-const MANIFEST = new URL("page/public/generated/manifest.json", import.meta.url);
-const VITE_CONFIG = new URL("vite.config.ts", import.meta.url);
-const BROWSER_ENTRY_CASE = "browser-entry";
-const DRIVER_PATH = "/usr/bin/safaridriver";
-const DRIVER_PORT = 4445;
-const DRIVER = `http://localhost:${DRIVER_PORT}`;
-const POLL_MS = 250;
-const CASE_TIMEOUT_MS = 120_000;
-const DRIVER_START_TIMEOUT_MS = 10_000;
-
-const SETUP_HELP = `Safari refused automation. Once per Mac:
-  1. Safari > Settings > Advanced > "Show features for web developers"
-  2. Safari > Settings > Developer > "Allow remote automation"
-  (or run: safaridriver --enable, which asks for an admin password)`;
-
-async function webdriver(method, path, body) {
-  const init = { method, headers: { "Content-Type": "application/json" } };
-  const response = await fetch(
-    `${DRIVER}${path}`,
-    body === undefined ? init : { ...init, body: JSON.stringify(body) },
-  );
-  const { value } = await response.json();
-  if (!response.ok) {
-    throw new Error(`${method} ${path}: ${value?.message ?? response.status}`);
-  }
-  return value;
+function version(command, args) {
+  const result = spawnSync(command, args, { encoding: "utf8", timeout: 5000 });
+  return result.status === 0 ? result.stdout.trim() : null;
 }
 
-async function startDriver() {
-  const driver = spawn(DRIVER_PATH, ["--port", String(DRIVER_PORT)], {
-    stdio: "ignore",
-  });
-  let failure;
-  driver.once("error", (error) => {
-    failure = error;
-  });
-  const deadline = Date.now() + DRIVER_START_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    if (failure) {
-      throw failure;
-    }
-    try {
-      await webdriver("GET", "/status");
-      return driver;
-    } catch {
-      await sleep(POLL_MS);
-    }
-  }
-  driver.kill();
-  throw new Error("safaridriver did not start");
-}
-
-async function createSession() {
-  try {
-    const { sessionId, capabilities } = await webdriver("POST", "/session", {
-      capabilities: { alwaysMatch: { browserName: "safari" } },
-    });
-    return { sessionId, version: capabilities.browserVersion };
-  } catch (error) {
-    throw new Error(`${error.message}\n\n${SETUP_HELP}`, { cause: error });
-  }
-}
-
-/** Opens the page for one case and waits for the results it exposes as `fontextE2E`. */
-async function runCase(sessionId, baseUrl, id) {
-  await webdriver("POST", `/session/${sessionId}/url`, { url: `${baseUrl}?case=${id}` });
-  const deadline = Date.now() + CASE_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const results = await webdriver("POST", `/session/${sessionId}/execute/sync`, {
-      script: "return globalThis.fontextE2E?.done ? globalThis.fontextE2E : null;",
-      args: [],
-    });
-    if (results) {
-      return results.cases.flatMap((result) => result.checks);
-    }
-    await sleep(POLL_MS);
-  }
-  return [
-    { name: "page finishes", passed: false, detail: `no results after ${CASE_TIMEOUT_MS}ms` },
-  ];
-}
-
-function report(title, checks) {
-  const failures = checks.filter((check) => !check.passed);
-  if (checks.length === 0) {
-    failures.push({ name: "page runs checks", detail: "the page reported no checks" });
-  }
-  console.log(`${failures.length === 0 ? "✓" : "✗"} ${title} (${checks.length} checks)`);
-  for (const { name, detail } of failures) {
-    console.log(`    ${name}: ${detail}`);
-  }
-  return failures.length;
-}
-
-if (!existsSync(DRIVER_PATH)) {
-  throw new Error(
-    `The Safari check requires macOS and ${DRIVER_PATH}. Playwright WebKit runs separately.`,
-  );
-}
-const manifest = JSON.parse(readFileSync(MANIFEST, "utf8"));
-const requested = process.argv.slice(2);
-const cases = [
-  ...manifest.fontCases.map(({ id, title }) => ({ id, title })),
-  { id: "split-css", title: "Split fonts load by unicode-range" },
-  { id: BROWSER_ENTRY_CASE, title: "Browser entry: fontext/browser gives what it gives in Node" },
-].filter(({ id }) => requested.length === 0 || requested.includes(id));
-
-const server = await preview({ configFile: fileURLToPath(VITE_CONFIG), logLevel: "warn" });
-const [baseUrl] = server.resolvedUrls.local;
-let driver;
-let failed = 0;
+let stage = "Building browser checks failed";
 try {
-  driver = await startDriver();
-  const { sessionId, version } = await createSession();
-  console.log(`Safari ${version}, ${baseUrl}`);
-  try {
-    for (const { id, title } of cases) {
-      failed += report(title, await runCase(sessionId, baseUrl, id)) > 0 ? 1 : 0;
-    }
-  } finally {
-    await webdriver("DELETE", `/session/${sessionId}`);
+  report.revision = version("git", ["rev-parse", "HEAD"]);
+  if (process.platform === "darwin") {
+    report.macOS = version("/usr/bin/sw_vers", ["-productVersion"]);
   }
-  console.log(`\n${cases.length - failed} passed, ${failed} failed`);
-} catch (error) {
-  console.error(error.message);
-  failed = 1;
+  console.log("Building the browser checks…");
+  const build = spawnSync("npm", ["run", "e2e:build"], { encoding: "utf8" });
+  if (build.status !== 0) {
+    console.error(build.stdout, build.stderr);
+    throw new Error(stage);
+  }
+
+  stage = "Cannot read the generated browser cases";
+  const { selectCases } = await import("./manifest.ts");
+  const manifest = JSON.parse(readFileSync("e2e/.output/generated/manifest.json", "utf8"));
+  stage = "Unknown, duplicate or empty case selection. See e2e/.output/generated/manifest.json";
+  report.selected = selectCases(manifest.cases, process.argv.slice(2)).map(({ id }) => id);
+  save();
+  stage = "Safari checks require macOS and the installed safaridriver";
+  if (process.platform !== "darwin" || !report.macOS) {
+    throw new Error(stage);
+  }
+  stage = "Cannot verify the Git revision of this build";
+  if (!report.revision || report.revision !== manifest.revision) {
+    throw new Error(stage);
+  }
+
+  stage = "Cannot start the local browser checks";
+  const { runSafari } = await import("./safari.mjs");
+  await runSafari(report, save);
+} catch {
+  report.error ??= stage;
+  console.error(report.error);
 } finally {
-  driver?.kill();
-  await server.close();
+  const passed = report.cases.filter((item) => item.checks.every((check) => check.passed)).length;
+  const complete = passed > 0 && passed === report.selected.length;
+  report.status = !report.error && complete ? "passed" : "failed";
+  report.finishedAt = new Date().toISOString();
+  save();
+  console.log(
+    `Safari ${report.safari ?? "(no session)"} ${report.status}. ${passed}/${report.selected.length} cases passed. Report: ${path}`,
+  );
+  process.exitCode = report.status === "passed" ? 0 : 1;
 }
-process.exitCode = failed > 0 ? 1 : 0;

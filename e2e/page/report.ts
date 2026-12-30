@@ -1,5 +1,6 @@
+import type { CheckResult } from "../manifest";
 import type { Check } from "./checks";
-import { diffImage } from "./raster";
+import { type Comparison, diffImage } from "./raster";
 
 const THUMBNAIL_HEIGHT = 96;
 
@@ -24,7 +25,32 @@ function thumbnail(source: HTMLCanvasElement, caption: string): HTMLElement {
   return figure;
 }
 
-function checkRow(check: Check, showDrawings: boolean): HTMLElement {
+/** Keep only thumbnails between samples. Full-size canvases can exhaust Safari's canvas budget. */
+export function previews(
+  { name, passed }: CheckResult,
+  comparison: Comparison,
+): HTMLElement | undefined {
+  const { reference, output } = comparison;
+  try {
+    if (passed && !name.startsWith("ttf shape") && !name.startsWith("svg glyph")) {
+      return undefined;
+    }
+    const drawings = element("div", "drawings");
+    const diff = diffImage(comparison);
+    drawings.append(
+      thumbnail(reference.canvas, "source"),
+      thumbnail(output.canvas, "output"),
+      thumbnail(diff, "diff"),
+    );
+    diff.width = 0;
+    return drawings;
+  } finally {
+    reference.canvas.width = 0;
+    output.canvas.width = 0;
+  }
+}
+
+function checkRow(check: Check): HTMLElement {
   const row = element("li", check.passed ? "check pass" : "check fail");
   row.append(
     element("span", "mark", check.passed ? "pass" : "FAIL"),
@@ -33,21 +59,11 @@ function checkRow(check: Check, showDrawings: boolean): HTMLElement {
   if (check.detail) {
     row.append(element("span", "detail", check.detail));
   }
-  if (check.comparison && (showDrawings || !check.passed)) {
-    const drawings = element("div", "drawings");
-    drawings.append(
-      thumbnail(check.comparison.reference.canvas, "source"),
-      thumbnail(check.comparison.output.canvas, "output"),
-      thumbnail(diffImage(check.comparison), "diff"),
-    );
-    row.append(drawings);
+  if (check.drawings) {
+    row.append(check.drawings);
   }
   return row;
 }
-
-/** Drawings are shown for the TTF and SVG shape checks and for every failure. */
-const showsDrawings = (check: Check): boolean =>
-  check.name.startsWith("ttf shape") || check.name.startsWith("svg glyph");
 
 export function renderCase(
   container: HTMLElement,
@@ -67,10 +83,10 @@ export function renderCase(
     ),
   );
   const details = element("details", "");
-  details.open = failed > 0;
+  details.open = failed > 0 || checks.some((check) => check.measurement?.expect === "diagnostic");
   details.append(element("summary", "", subtitle));
   const list = element("ul", "checks");
-  list.append(...checks.map((check) => checkRow(check, showsDrawings(check))));
+  list.append(...checks.map((check) => checkRow(check)));
   details.append(list);
   section.append(header, details);
   container.append(section);

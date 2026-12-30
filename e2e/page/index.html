@@ -10,10 +10,11 @@
     <header class="page-header">
       <h1>fontext browser checks</h1>
       <p class="lede">
-        Every font fontext built for a case is loaded with <code>FontFace</code> and drawn next to
-        the source font. Shapes must cover the same pixels, advances and metrics must agree.
+        Compare shapes and advances against the source fonts. Diagnostics record differences without
+        requiring a match. Controls must differ.
       </p>
       <p id="summary" class="summary" data-state="running" role="status">Running…</p>
+      <button id="download" type="button" disabled>Download JSON</button>
       <p class="agent"><span>Browser</span> <code id="agent"></code></p>
     </header>
     <main id="cases" aria-label="Cases"></main>

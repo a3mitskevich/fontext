@@ -21,3 +21,8 @@ export async function fetchJson(path: string): Promise<unknown> {
   const response = await fetchOk(path);
   return response.json();
 }
+
+export async function loadFace(family: string, data: ArrayBuffer): Promise<void> {
+  const face = await new FontFace(family, data).load();
+  document.fonts.add(face);
+}

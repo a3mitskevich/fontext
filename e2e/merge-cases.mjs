@@ -1,0 +1,128 @@
+import { FontIo } from "ot-builder";
+import { extract, mergeFonts } from "../dist/index.js";
+import { sparseCmap, withGposKern, withPairValues, withRtlPairs } from "../test/merge-fixtures.ts";
+
+async function subset(primary, selection) {
+  const result = await extract(primary, {
+    fontName: "Browser",
+    engine: "subset",
+    formats: ["ttf"],
+    ...selection,
+  });
+  return result.ttf;
+}
+
+/** Expected advances at 1000px, either fixed or measured with the named source in this browser. */
+export async function buildMergeCases(asset, writeFont) {
+  const cases = [];
+  function add(id, title, fonts, samples) {
+    const paths = Object.fromEntries(
+      Object.entries(fonts).map(([label, bytes]) => [label, writeFont(id, label, bytes)]),
+    );
+    cases.push({ kind: "merge", id, title, fonts: paths, samples });
+  }
+
+  const scripts = asset("font-scripts.ttf");
+  const multi = asset("font-multi-ligature-lookups.ttf");
+  const pairs = withGposKern(multi);
+  const home = await subset(asset("font.ttf"), { characters: "home" });
+  const fi = await subset(scripts, { characters: "fi" });
+  add(
+    "merge-features",
+    "Merged fonts keep primary ligatures and kerning alongside donor features",
+    {
+      source: scripts,
+      mergedFi: await mergeFonts(fi, home),
+      subsetFi: await subset(fi, { ligatures: ["fi", "home"], donor: { input: home } }),
+      mergedKern: await mergeFonts(scripts, pairs),
+      subsetKern: await subset(scripts, { characters: "AVbc", donor: { input: pairs } }),
+    },
+    [
+      { text: "AV", expected: 1120, fonts: ["source"] },
+      { text: "fi", expected: 600, fonts: ["mergedFi", "subsetFi"] },
+      { text: "home", expected: 1000, fonts: ["mergedFi", "subsetFi"] },
+      { text: "AV", expected: "source", fonts: ["mergedKern", "subsetKern"] },
+      { text: "bc", expected: 1150, fonts: ["mergedKern", "subsetKern"] },
+    ],
+  );
+
+  const rtl = withRtlPairs(scripts);
+  add(
+    "merge-rtl",
+    "Legacy kerning survives combining marks and right-to-left runs",
+    {
+      source: rtl,
+      merged: await mergeFonts(rtl, pairs),
+      subset: await subset(rtl, { characters: "AV\u0301bcאבاد", donor: { input: pairs } }),
+    },
+    ["A\u0301V", "בא", "אב", "دا", "اد"].map((text) => ({
+      text,
+      expected: "source",
+      fonts: ["merged", "subset"],
+    })),
+  );
+
+  const mixed = withPairValues(scripts, "mixed");
+  add(
+    "merge-overlap",
+    "Overlapping pairs retain their original spacing in the browser",
+    {
+      input: mixed,
+      merged: await mergeFonts(multi, mixed),
+      subset: await subset(multi, { characters: "AVb", donor: { input: mixed } }),
+    },
+    [
+      { text: "AVA", expected: 1715 },
+      { text: "AAV", expected: 1800 },
+    ],
+  );
+
+  add(
+    "merge-sparse",
+    "Browsers load sparse merged maps larger than a format 4 subtable",
+    {
+      merged: await mergeFonts(sparseCmap(scripts, 0x34_00), sparseCmap(scripts, 0x60_00)),
+    },
+    [{ text: "\u3400\u6000", expected: 1200 }],
+  );
+
+  const source = FontIo.readSfntOtf(scripts);
+  source.tables.delete("post");
+  const noPost = FontIo.writeSfntOtf(source);
+  add(
+    "merge-no-post",
+    "Browsers can load merged fonts when the primary lacks post",
+    {
+      merged: await mergeFonts(noPost, multi),
+      subset: await subset(noPost, { characters: "Ab", donor: { input: multi } }),
+    },
+    [{ text: "Ab", expected: 1200 }],
+  );
+
+  const space = await subset(scripts, { characters: " " });
+  const cap = await subset(scripts, { characters: "A" });
+  add(
+    "merge-space",
+    "Merged fonts containing only a space load and retain its advance",
+    {
+      merged: await mergeFonts(space, space),
+      subset: await subset(cap, { characters: " ", donor: { input: space } }),
+    },
+    [{ text: " ", expected: 600 }],
+  );
+
+  const primary = asset("font-variable.ttf");
+  const symbol = "\uEB3E";
+  const input = await subset(asset("font.ttf"), { characters: symbol });
+  add(
+    "merge-variable",
+    "A variable primary preserves a donor icon's advance at a nonzero origin",
+    {
+      input,
+      merged: await mergeFonts(primary, input),
+      subset: await subset(primary, { characters: `A${symbol}`, donor: { input } }),
+    },
+    [{ text: symbol, expected: 1000 }],
+  );
+  return cases;
+}
