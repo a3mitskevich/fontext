@@ -1,9 +1,9 @@
 import type * as HarfBuzzModule from "harfbuzzjs";
-import { cmapFormats } from "./cmap";
+import { cmapFormats, reverseCmap } from "./cmap";
 import { compositionSteps } from "./composition";
 import { readLigatures, type LigatureRecord } from "./gsub";
 import { toSvgPath } from "./outline";
-import { defaultVerticalAdvance, modifiedTime, vmtxAdvances } from "./tables";
+import { copyTable, modifiedTime, nonEmptyTable, verticalAdvance } from "./tables";
 
 export type { LigatureRecord } from "./gsub";
 
@@ -160,30 +160,25 @@ function traceLayout(
   return result.length === 1 && result[0].codepoint !== 0;
 }
 
-/** Characters mapped to each glyph, in ascending code point order. */
-function reverseCmap(codePoints: readonly number[], glyphOf: Font["glyphForCodePoint"]) {
-  const strings = new Map<number, string[]>();
-  for (const codePoint of codePoints) {
-    const glyph = glyphOf(codePoint);
-    if (glyph !== undefined) {
-      const character = String.fromCodePoint(codePoint);
-      const aliases = strings.get(glyph);
-      if (aliases) {
-        aliases.push(character);
-      } else {
-        strings.set(glyph, [character]);
-      }
+/** A detached lookup only needs the map once it has been built. */
+function aliasLookup(build: () => Map<number, string[]>, eager: boolean): Font["stringsForGlyph"] {
+  let reverse = eager ? build() : build;
+  return (glyph) => {
+    if (typeof reverse === "function") {
+      reverse = reverse();
     }
-  }
-  return strings;
+    return reverse.get(glyph) ?? [];
+  };
 }
 
 /** HarfBuzz truncates format 13 ranges as if each code point advanced the glyph ID.
  * Query the selected nominal encoding directly, bounded by the Unicode repertoire.
  */
-function collectCodePoints(face: Face, font: HbFont): number[] {
-  const cmap = face.referenceTable("cmap");
-  const range = cmap && cmapFormats(cmap).manyToOne;
+function collectCodePoints(
+  face: Face,
+  font: HbFont,
+  range: ReturnType<typeof cmapFormats>["manyToOne"],
+): number[] {
   if (!range) {
     return [...face.collectUnicodes()];
   }
@@ -195,10 +190,6 @@ function collectCodePoints(face: Face, font: HbFont): number[] {
   }
   return [...points].toSorted((a, b) => a - b);
 }
-
-/** A copy of a table: harfbuzzjs returns a view of WebAssembly memory, which moves when it grows. */
-const tableOf = (face: Face, tag: string): Uint8Array | undefined =>
-  face.referenceTable(tag)?.slice();
 
 /** Text of each cluster: from its start index to the start of the next cluster in text order. */
 function clusterTexts(text: string, clusters: readonly number[]): Map<number, string> {
@@ -227,24 +218,30 @@ function parseFeatures(hb: HarfBuzz, features: readonly string[]): HbFeature[] {
 export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
   const hb: HarfBuzz = await import("harfbuzzjs");
   const face = new hb.Face(new hb.Blob(sfnt), 0);
-  const head = tableOf(face, "head");
+  const head = nonEmptyTable(sfnt, "head");
   if (!head) {
     throw new Error("Malformed font: it has no head table");
   }
   const font = new hb.Font(face);
   const glyphForCodePoint = (codePoint: number) => font.nominalGlyph(codePoint);
-  const codePoints = collectCodePoints(face, font);
+  const cmap = nonEmptyTable(sfnt, "cmap");
+  const formats = cmap && cmapFormats(cmap);
+  const range = formats?.manyToOne;
+  // Face.collectUnicodes allocates a WASM array that harfbuzzjs 1.6.2 and 1.6.4 never free.
+  // A nominal glyph lookup needs no enumeration. Capture only the numeric range.
+  let points: number[] | undefined;
+  const codePoints = () => (points ??= collectCodePoints(face, font, range));
   // HarfBuzz can return out-of-range values for a malformed format 10 cmap. Keep the
   // String.fromCodePoint error at open time in that case. The code points are sorted.
-  let reverse =
-    (codePoints.at(-1) ?? 0) > 0x10_ff_ff ? reverseCmap(codePoints, glyphForCodePoint) : codePoints;
-  const vmtxAdvance = vmtxAdvances(tableOf(face, "vhea"), tableOf(face, "vmtx"));
-  const os2 = tableOf(face, "OS/2");
-  const hhea = tableOf(face, "hhea");
-  let ligatures: readonly LigatureRecord[] | undefined;
+  const validate = Boolean(formats?.hasFormat10) && (codePoints().at(-1) ?? 0) > 0x10_ff_ff;
+  const stringsForGlyph = aliasLookup(() => reverseCmap(codePoints(), glyphForCodePoint), validate);
+  const advanceHeight = verticalAdvance(sfnt);
+  let ligatures: Uint8Array | LigatureRecord[] | undefined = copyTable(sfnt, "GSUB");
 
   return {
-    codePoints,
+    get codePoints() {
+      return codePoints();
+    },
     modified: modifiedTime(head),
     unitsPerEm: face.upem,
     axes: Object.values(face.getAxisInfos())
@@ -257,13 +254,7 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
       })),
     glyphForCodePoint,
     variationGlyph: (base, selector) => font.variationGlyph(base, selector),
-    stringsForGlyph(glyph) {
-      // A detached lookup only needs the map once it has been built.
-      if (Array.isArray(reverse)) {
-        reverse = reverseCmap(reverse, glyphForCodePoint);
-      }
-      return reverse.get(glyph) ?? [];
-    },
+    stringsForGlyph,
     shape(text, features = []) {
       const buffer = new hb.Buffer();
       buffer.addText(text);
@@ -290,10 +281,16 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
       const formed = traceLayout(hb, font, text, hb.BufferContentType.UNICODE, inputs, normalized);
       return { formed, inputs, normalized };
     },
-    ligatures: () => (ligatures ??= readLigatures(tableOf(face, "GSUB"))),
+    ligatures() {
+      // Discard the GSUB snapshot only after a successful parse.
+      if (!Array.isArray(ligatures)) {
+        ligatures = readLigatures(ligatures);
+      }
+      return ligatures;
+    },
     gsubFeatures: () => [...new Set(face.getTableFeatureTags("GSUB"))],
     svgPath: (glyph) => toSvgPath(font.glyphToJson(glyph)),
     advanceWidth: (glyph) => font.glyphHAdvance(glyph),
-    advanceHeight: (glyph) => vmtxAdvance?.(glyph) ?? defaultVerticalAdvance(os2, hhea),
+    advanceHeight,
   };
 }

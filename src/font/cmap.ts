@@ -16,6 +16,7 @@ export function cmapFormats(data: Uint8Array) {
   let standard = false;
   let legacy = false;
   let unicodeFallback = false;
+  let hasFormat10 = false;
   let start = Infinity;
   let end = -1;
   let variants: Uint8Array | undefined;
@@ -28,6 +29,7 @@ export function cmapFormats(data: Uint8Array) {
     const encoding = view.getUint16(record + 2);
     const offset = view.getUint32(record + 4);
     const format = offset + 2 <= data.length ? view.getUint16(offset) : undefined;
+    hasFormat10 ||= format === 10;
     if (format === 14 && platform === 0 && encoding === 5 && offset + 10 <= data.length) {
       const length = view.getUint32(offset + 2);
       if (length >= 10 && offset + length <= data.length) {
@@ -53,5 +55,26 @@ export function cmapFormats(data: Uint8Array) {
   }
   const manyToOne = end >= start ? { start, end } : undefined;
   const normalize = Boolean(manyToOne) || unicodeFallback || (legacy && !standard);
-  return { manyToOne, normalize, variants };
+  return { manyToOne, normalize, variants, hasFormat10 };
+}
+
+/** Characters mapped to each glyph, in ascending code point order. */
+export function reverseCmap(
+  codePoints: readonly number[],
+  glyphOf: (codePoint: number) => number | undefined,
+) {
+  const strings = new Map<number, string[]>();
+  for (const codePoint of codePoints) {
+    const glyph = glyphOf(codePoint);
+    if (glyph !== undefined) {
+      const character = String.fromCodePoint(codePoint);
+      const aliases = strings.get(glyph);
+      if (aliases) {
+        aliases.push(character);
+      } else {
+        strings.set(glyph, [character]);
+      }
+    }
+  }
+  return strings;
 }
