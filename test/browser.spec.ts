@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { Font as HbFont } from "harfbuzzjs";
 import fs from "fs";
 import path from "path";
 import {
@@ -10,6 +11,8 @@ import {
   findMetaByLigatures,
   type VariationAxis,
 } from "../src/browser";
+import { withTable } from "../src/font/sfnt";
+import { textFont } from "./setup";
 
 const fontPath = path.resolve(import.meta.dirname, "../assets/font.ttf");
 const fontBuffer = fs.readFileSync(fontPath);
@@ -17,6 +20,36 @@ const fontUint8 = new Uint8Array(fontBuffer);
 
 describe("browser entry point", () => {
   describe("createFont", () => {
+    it("looks up the full cmap only on the first request for glyph aliases", async () => {
+      const lookup = vi.spyOn(HbFont.prototype, "nominalGlyph");
+      try {
+        await expect(findMissingCodePoints(textFont, "A")).resolves.toEqual([]);
+        const font = await createFont(textFont);
+        expect(lookup.mock.calls).toEqual([[0x41]]);
+
+        const hyphen = font.glyphForCodePoint(0x2d);
+        expect.assert(hyphen);
+        lookup.mockClear();
+        expect(font.stringsForGlyph(hyphen)).toEqual(["-", "\u00ad"]);
+        expect(font.stringsForGlyph(0)).toEqual([]);
+        expect(font.stringsForGlyph(hyphen)).toEqual(["-", "\u00ad"]);
+        expect(lookup).toHaveBeenCalledTimes(font.codePoints.length);
+      } finally {
+        lookup.mockRestore();
+      }
+    });
+
+    it("still rejects a cmap mapping past U+10FFFF when opening the font", async () => {
+      // Format 10 maps two consecutive code points starting at U+10FFFF to glyphs 6 and 7.
+      const cmap = Buffer.from(
+        "000000010003000a0000000c000a000000000018000000000010ffff0000000200060007",
+        "hex",
+      );
+      const input = withTable(textFont, "cmap", cmap);
+      await expect(createFont(input)).rejects.toThrow(RangeError);
+      await expect(findMissingCodePoints(input, "A")).rejects.toThrow(RangeError);
+    });
+
     it("should create a font from Uint8Array", async () => {
       const font = await createFont(fontUint8);
       expect(font).toBeDefined();
@@ -96,6 +129,28 @@ describe("browser entry point", () => {
   });
 
   describe("findMetaByCodePoints", () => {
+    it("names a shared glyph after the first selection and serializes all aliases in cmap order", async () => {
+      const font = await createFont(textFont);
+      const meta = findMetaByCodePoints(font, [0xad, 0x41, 0x2d]);
+      expect(meta.map(({ name }) => name)).toEqual(["\u00ad", "A"]);
+      expect(meta[0].unicode).toEqual(["-", "\u00ad"]);
+      const json = JSON.stringify(meta);
+      expect(JSON.parse(json)).toStrictEqual(meta);
+      meta[0].unicode.pop();
+      expect(findMetaByCodePoints(font, [0x2d])[0].unicode).toEqual(["-", "\u00ad"]);
+    });
+
+    it("reports outline errors while selecting glyphs", async () => {
+      const font = await createFont(textFont);
+      const broken = {
+        ...font,
+        svgPath() {
+          throw new Error("Invalid outline");
+        },
+      };
+      expect(() => findMetaByCodePoints(broken, [0x41])).toThrow("Invalid outline");
+    });
+
     it("should return glyph metadata for valid codepoints", async () => {
       const font = await createFont(fontUint8);
       const meta = findMetaByCodePoints(font, [0x61]);
