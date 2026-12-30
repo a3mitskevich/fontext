@@ -118,26 +118,33 @@ export function readKerning(kern: Uint8Array): Kerning {
   return { values, skippedSubtables, isApple: false };
 }
 
-/** Writes a horizontal format 0 subtable at `offset` and returns the offset after it. */
-function writeSubtable(view: DataView, offset: number, pairs: readonly KernPair[]): number {
-  const count = pairs.length;
+/** Header words of a horizontal format 0 subtable, including its binary search parameters. */
+function format0Header(count: number) {
   const length = FORMAT0_HEADER_SIZE + count * PAIR_SIZE;
   const entrySelector = Math.floor(Math.log2(count));
   const searchRange = 2 ** entrySelector * PAIR_SIZE;
+  return [
+    0,
+    length,
+    HORIZONTAL_FORMAT0,
+    count,
+    searchRange,
+    entrySelector,
+    count * PAIR_SIZE - searchRange,
+  ];
+}
 
-  view.setUint16(offset + 2, length);
-  view.setUint16(offset + 4, HORIZONTAL_FORMAT0);
-  view.setUint16(offset + 6, count);
-  view.setUint16(offset + 8, searchRange);
-  view.setUint16(offset + 10, entrySelector);
-  view.setUint16(offset + 12, count * PAIR_SIZE - searchRange);
+/** Writes a horizontal format 0 subtable at `offset` and returns the offset after it. */
+function writeSubtable(view: DataView, offset: number, pairs: readonly KernPair[]): number {
+  const header = format0Header(pairs.length);
+  header.forEach((value, index) => view.setUint16(offset + 2 * index, value));
   pairs.forEach(({ left, right, value }, index) => {
     const pair = offset + FORMAT0_HEADER_SIZE + index * PAIR_SIZE;
     view.setUint16(pair, left);
     view.setUint16(pair + 2, right);
     view.setInt16(pair + 4, value);
   });
-  return offset + length;
+  return offset + header[1];
 }
 
 /**
@@ -145,8 +152,9 @@ function writeSubtable(view: DataView, offset: number, pairs: readonly KernPair[
  * allows. Windows reads only the first subtable, and almost every font needs just one.
  */
 function writeKern(pairs: readonly KernPair[]): Uint8Array {
+  const sorted = pairs.toSorted((a, b) => pairKey(a.left, a.right) - pairKey(b.left, b.right));
   const chunks = Array.from({ length: Math.ceil(pairs.length / MAX_SUBTABLE_PAIRS) }, (_, index) =>
-    pairs.slice(index * MAX_SUBTABLE_PAIRS, (index + 1) * MAX_SUBTABLE_PAIRS),
+    sorted.slice(index * MAX_SUBTABLE_PAIRS, (index + 1) * MAX_SUBTABLE_PAIRS),
   );
   const out = new Uint8Array(
     KERN_HEADER_SIZE + chunks.length * FORMAT0_HEADER_SIZE + pairs.length * PAIR_SIZE,
@@ -169,6 +177,18 @@ export function kernPairs({ values }: Kerning): KernPair[] {
     .filter(({ value }) => value !== 0);
 }
 
+function remapPairs(pairs: readonly KernPair[], glyphs: ReadonlyMap<number, number>) {
+  const kept: KernPair[] = [];
+  for (const pair of pairs) {
+    const left = glyphs.get(pair.left);
+    const right = glyphs.get(pair.right);
+    if (left !== undefined && right !== undefined && pair.value !== 0) {
+      kept.push({ left, right, value: pair.value });
+    }
+  }
+  return kept.length === 0 ? undefined : writeKern(kept);
+}
+
 /**
  * The kern table of a subset font: the non-zero pairs whose glyphs are both matched, renumbered.
  * Pairs of glyphs the subset dropped are left out as they should be; whatever else is left out
@@ -178,15 +198,6 @@ export function subsetKern(kern: Uint8Array, glyphs: GlyphMatch): SubsetKern {
   const kerning = readKerning(kern);
   const { skippedSubtables, isApple } = kerning;
   const kerned = kernPairs(kerning);
-  const pairs = kerned
-    .flatMap(({ left, right, value }): KernPair[] => {
-      const newLeft = glyphs.map.get(left);
-      const newRight = glyphs.map.get(right);
-      return newLeft === undefined || newRight === undefined
-        ? []
-        : [{ left: newLeft, right: newRight, value }];
-    })
-    .toSorted((a, b) => pairKey(a.left, a.right) - pairKey(b.left, b.right));
   const mayBeKept = (glyph: number) => glyphs.map.has(glyph) || glyphs.unmatched.has(glyph);
   const unmatchedPairs = kerned.filter(
     ({ left, right }) =>
@@ -196,12 +207,46 @@ export function subsetKern(kern: Uint8Array, glyphs: GlyphMatch): SubsetKern {
   ).length;
 
   return {
-    table: pairs.length === 0 ? undefined : writeKern(pairs),
+    table: remapPairs(kerned, glyphs.map),
     loss: { isApple, skippedSubtables, unmatchedPairs },
   };
 }
 
-/** Whether the GPOS table has a kern feature: shapers then ignore the kern table. */
+/**
+ * When GPOS also kerns, keep fallback pairs only from a single well-formed horizontal subtable.
+ * Repairing bad lengths, search fields or pair order could activate previously ignored kerning.
+ */
+export function subsetFallbackKern(
+  kern: Uint8Array,
+  glyphs: ReadonlyMap<number, number>,
+  glyphCount: number,
+): Uint8Array | undefined {
+  const start = KERN_HEADER_SIZE + FORMAT0_HEADER_SIZE;
+  if (kern.length <= start || glyphs.size === 0) {
+    return undefined;
+  }
+  const reader = createReader(kern, "kern table");
+  const count = reader.uint16(KERN_HEADER_SIZE + SUBTABLE_HEADER_SIZE);
+  if (start + count * PAIR_SIZE !== kern.length) {
+    return undefined;
+  }
+  const header = [MICROSOFT_VERSION, 1, ...format0Header(count)];
+  if (header.some((value, index) => reader.uint16(2 * index) !== value)) {
+    return undefined;
+  }
+  const pairs = subtablePairs(reader, KERN_HEADER_SIZE);
+  let previous = -1;
+  for (const { left, right } of pairs) {
+    const key = pairKey(left, right);
+    if (key <= previous || left >= glyphCount || right >= glyphCount) {
+      return undefined;
+    }
+    previous = key;
+  }
+  return remapPairs(pairs, glyphs);
+}
+
+/** Whether the GPOS feature list contains kern, regardless of script. */
 export function hasGposKern(gpos?: Uint8Array): boolean {
   if (!gpos) {
     return false;

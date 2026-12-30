@@ -64,14 +64,29 @@ export function tableDirectory(sfnt: Uint8Array): { tag: string; length: number 
   }));
 }
 
+function tableRecord(reader: BinaryReader, tag: string): number | undefined {
+  const tagValue = tagNumber(tag);
+  return tableRecords(reader).find((offset) => reader.uint32(offset) === tagValue);
+}
+
+/** HarfBuzz clips optional tables at EOF. Even a clipped table can have readable data. */
+export function hasTableData(sfnt: Uint8Array, tag: string): boolean {
+  const reader = createReader(sfnt, "font");
+  const record = tableRecord(reader, tag);
+  return (
+    record !== undefined &&
+    reader.uint32(record + 12) > 0 &&
+    reader.uint32(record + 8) < reader.length
+  );
+}
+
 /**
  * The data of a table of an uncompressed font, or undefined when the font has none. Only its own
  * record is read, so a broken record of another table, which HarfBuzz tolerates, does not fail it.
  */
 export function sfntTable(sfnt: Uint8Array, tag: string): Uint8Array | undefined {
   const reader = createReader(sfnt, "font");
-  const tagValue = tagNumber(tag);
-  const record = tableRecords(reader).find((offset) => reader.uint32(offset) === tagValue);
+  const record = tableRecord(reader, tag);
   return record === undefined ? undefined : recordData(reader, record);
 }
 

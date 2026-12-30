@@ -1,7 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { matchGlyphs } from "../src/engines/kerning";
 import { type GlyphMatch, hasGposKern, readKerning, subsetKern } from "../src/font/kern";
-import { readSfnt, type SfntTable, tableChecksum, tagNumber, withTable } from "../src/font/sfnt";
+import {
+  hasTableData,
+  readSfnt,
+  type SfntTable,
+  tableChecksum,
+  tagNumber,
+  withTable,
+} from "../src/font/sfnt";
 import { extract, textFont } from "./setup";
 import { kernTable, type KernTuple, readKernPairs } from "./ttf-utils";
 
@@ -243,6 +250,18 @@ describe("glyph matching", () => {
 });
 
 describe("font with a restored kern table", () => {
+  it("counts optional kerx as present only when at least one byte is readable", () => {
+    const empty = withTable(EMPTY_FONT, "kerx", new Uint8Array());
+    const full = withTable(EMPTY_FONT, "kerx", new Uint8Array(8));
+    // The last table, kerx, still declares eight bytes after truncation.
+    expect(hasTableData(EMPTY_FONT, "kerx")).toBe(false);
+    expect(hasTableData(empty, "kerx")).toBe(false);
+    expect(hasTableData(full, "kerx")).toBe(true);
+    expect(hasTableData(full.subarray(0, -7), "kerx")).toBe(true);
+    expect(hasTableData(full.subarray(0, -8), "kerx")).toBe(false);
+    expect(hasTableData(full.subarray(0, -9), "kerx")).toBe(false);
+  });
+
   it("should leave the source font unchanged when it is a view on a larger Buffer", () => {
     // Buffer#slice() is a view, so a copy made with it would write through to the source
     const source = Buffer.concat([Buffer.alloc(8), Buffer.from(EMPTY_FONT)]).subarray(8);

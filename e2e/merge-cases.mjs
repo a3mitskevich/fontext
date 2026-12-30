@@ -79,7 +79,6 @@ async function realKerning(asset, add) {
         { text, expected, fonts: ["rubikBoth", "rubikGPOS", ...positioned, "fromBothNoDonor"] },
         { text, expected: unkerned, fonts: ["rubikNeither", ...plain] },
       ]),
-      // Subsetting Rubik with both tables can lose the Hebrew pair. Track it in the diagnostic.
       ...[
         ["בל", 1043],
         ["לב", 1077],
@@ -87,7 +86,7 @@ async function realKerning(asset, add) {
         { text, expected, fonts: ["mergeOnlyGPOS"] },
         { text, expected: "rubikKern", fonts: [...legacy, "mergeOnlyKern"] },
         { text, expected: "rubikGPOS", fonts: modern },
-        { text, expected: "rubikBoth", fonts: ["fromBothMerge"] },
+        { text, expected: "rubikBoth", fonts: [...both, "fromBothNoDonor"] },
         { text, expected: 1077, fonts: ["rubikNeither", ...plain] },
       ]),
       ...[
