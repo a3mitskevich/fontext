@@ -86,22 +86,25 @@ async function formedLigatures(
           original.variationGlyph(Number(chars[index - 1].codePointAt(0)), cp))
       );
     });
-    let trace = font.traceLigature(text);
-    const affected =
-      excluded && [...trace.inputs].some((cp) => excluded(cp) && !isVariationSelector(cp));
+    let trace = (restricted ?? font).traceLigature(text);
     // Without Ǻ the same text can still compose to Å and then use a GSUB substitution.
     // Retry once with the excluded mappings removed, keeping all other normalization paths.
-    if (primary && affected) {
-      if (!restricted) {
-        const unicodes = font.codePoints.filter((cp) => !excluded(cp));
-        unicodes.push(...selectors);
-        const reduced = await hbSubset(source.content, {
-          keepEverything: true,
-          unicodes,
-          glyphs: [],
-        });
-        restricted = await createFont(reduced);
-      }
+    if (
+      primary &&
+      !restricted &&
+      excluded &&
+      [...trace.inputs].some(
+        (cp) => excluded(cp) && !isVariationSelector(cp) && font.glyphForCodePoint(cp),
+      )
+    ) {
+      const unicodes = font.codePoints.filter((cp) => !excluded(cp));
+      unicodes.push(...selectors);
+      const reduced = await hbSubset(source.content, {
+        keepEverything: true,
+        unicodes,
+        glyphs: [],
+      });
+      restricted = await createFont(reduced);
       trace = restricted.traceLigature(text);
     }
     const forms =
@@ -109,9 +112,9 @@ async function formedLigatures(
     if (forms) {
       result.add(text);
     }
-    // A restriction can leave several glyphs, e.g. Å followed by an acute.
-    // Keep their inputs even when no single font can form the entire ligature.
-    if (own || forms || affected) {
+    // With an allowlist, keep partial compositions even if a mark is missing or excluded.
+    // The sequence Å followed by an acute still needs Å in the cmap.
+    if (excluded || own || forms) {
       for (const cp of trace.inputs) {
         if (intermediate(cp)) {
           inputs.add(cp);

@@ -45,6 +45,14 @@ function accentFont(base: "A" | "Å", fallback: boolean) {
   return encode(font);
 }
 
+function incompleteAccent(...removed: number[]) {
+  const font = decode(accentFont("Å", false));
+  for (const cp of removed) {
+    font.cmap?.unicode.delete(cp);
+  }
+  return encode(font);
+}
+
 const dropSubstitutions =
   (script?: string): FontTransform =>
   (bytes, context) => {
@@ -120,25 +128,52 @@ describe("composition with an excluded final mapping", () => {
     },
   );
 
-  it("keeps a partial primary composition when merging an unrelated letter", async () => {
-    const primary = decode(accentFont("Å", false));
-    primary.cmap?.unicode.delete(0x01_fa);
-    primary.cmap?.unicode.delete(0x03_0a);
-    const result = await extract(encode(primary), {
-      ...options,
-      characters: "Ǻb",
-      ligatures: [text],
-      donor: { input: multiLookupFont, characters: "b" },
-    });
-    expect(result.report.coverage).toEqual({
-      ...partial,
-      fromPrimary: [65, 0x03_01],
-      fromDonor: [98],
-    });
-    for (const data of [result.ttf, result.chunks?.[0].ttf]) {
-      await checkPartial(data, [65, 98, 0xc5, 0x03_01]);
-    }
-  });
+  const missingRing = { ...partial, excluded: [0x01_fa], missing: [0x03_0a] };
+
+  it.each([
+    [true, missingRing],
+    [false, undefined],
+  ] as const)(
+    "keeps Å for a missing ring whether or not the donor maps excluded Ǻ with coverage = %s",
+    async (coverage, expected) => {
+      for (const input of [incompleteAccent(0x03_0a), incompleteAccent(0x03_0a, 0x01_fa)]) {
+        const result = await extract(multiLookupFont, {
+          ...options,
+          coverage,
+          characters: "Ǻ",
+          ligatures: [text],
+          donor: { input, characters: text },
+        });
+        expect(result.report.coverage).toEqual(expected);
+        for (const data of [result.ttf, result.chunks?.[0].ttf]) {
+          await checkPartial(data, [65, 0xc5, 0x03_01]);
+        }
+      }
+    },
+  );
+
+  it.each([
+    ["b", partial],
+    ["b\u030a", missingRing],
+  ] as const)(
+    "keeps a partial primary composition when merging an unrelated letter from %j",
+    async (characters, gaps) => {
+      const result = await extract(incompleteAccent(0x03_0a, 0x01_fa), {
+        ...options,
+        characters: "Ǻb",
+        ligatures: [text],
+        donor: { input: multiLookupFont, characters },
+      });
+      expect(result.report.coverage).toEqual({
+        ...gaps,
+        fromPrimary: [65, 0x03_01],
+        fromDonor: [98],
+      });
+      for (const data of [result.ttf, result.chunks?.[0].ttf]) {
+        await checkPartial(data, [65, 98, 0xc5, 0x03_01]);
+      }
+    },
+  );
 
   it.each([undefined, "latin"])("detects loss of a fallback ligature in %s", async (script) => {
     const selection = {
