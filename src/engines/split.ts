@@ -1,4 +1,5 @@
 import type { Engine, ExtractedResult, FontChunk, Split } from "../types";
+import type { OpenedFont } from "../font/font";
 import { COMMON_SCRIPT, groupByScript, scriptsOf, toUnicodeRange } from "../scripts";
 import type { SubsetSelection } from "./shared";
 
@@ -73,9 +74,9 @@ function orderedScripts(
  * "common" chunk when every code point is Common or Inherited. Each chunk keeps its script's
  * code points and ligatures plus every Common and Inherited code point of the selection and the
  * ligatures made only of them, so a selection of one script gives the unsplit selection.
- * `codePoints` must be those the font maps, or scripts the font lacks would get chunks.
+ * `codePoints` must be those the font maps. Ligature letters may still need normalization.
  */
-export function planChunks(selection: SubsetSelection): ChunkPlan[] {
+export function planChunks(selection: SubsetSelection, source?: OpenedFont): ChunkPlan[] {
   const ligatures = (selection.ligatures ?? [])
     .filter((text) => text.length > 0)
     .map((text): ScriptedLigature => ({ text, script: ligatureScript(text) }));
@@ -83,8 +84,34 @@ export function planChunks(selection: SubsetSelection): ChunkPlan[] {
   const letters = groupByScript(ligatures.flatMap(({ text }) => codePointsOf(text)));
   const common = groups.get(COMMON_SCRIPT) ?? [];
   const commonLetters = letters.get(COMMON_SCRIPT) ?? [];
-  const ordered = orderedScripts(groups, letters);
-  const scripts = ordered.length > 0 ? ordered : [COMMON_SCRIPT];
+
+  // Shared punctuation alone must not give an absent script a chunk or the primary range.
+  function hasMappings(script: string): boolean {
+    if (groups.has(script)) {
+      return true;
+    }
+    const points = letters.get(script);
+    if (!points) {
+      return false;
+    }
+    if (!source || points.some((cp) => source.glyphForCodePoint(cp))) {
+      return true;
+    }
+    // A + acute can select Á even if neither literal character has a mapping.
+    return ligatures.some((ligature) => {
+      if (ligature.script !== script) {
+        return false;
+      }
+      const { inputs } = source.traceLigature(ligature.text);
+      const mapped = [...inputs].filter((cp) => source.glyphForCodePoint(cp));
+      return scriptsOf(mapped).includes(script);
+    });
+  }
+
+  const scripts = orderedScripts(groups, letters).filter((script) => hasMappings(script));
+  if (scripts.length === 0 && hasMappings(COMMON_SCRIPT)) {
+    scripts.push(COMMON_SCRIPT);
+  }
 
   return scripts.map((script) => {
     const chunkLigatures = ligatures

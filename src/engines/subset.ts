@@ -119,7 +119,7 @@ async function planSplit(content: Buffer, selection: SubsetSelection): Promise<C
   const source = await createFont(content);
   const mapped = new Set(source.codePoints);
   const codePoints = selection.codePoints.filter((codePoint) => mapped.has(codePoint));
-  const chunks = planChunks({ ...selection, codePoints });
+  const chunks = planChunks({ ...selection, codePoints }, source);
   // Unmapped selectors can retain format 14 mappings, but must never create a script chunk.
   const selectors = selection.codePoints.filter((cp) => !mapped.has(cp) && isVariationSelector(cp));
   if (selectors.length === 0) {

@@ -1,10 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import * as hb from "harfbuzzjs";
-import type { ExtractedResult, FontChunk, MinifyOption, SubsetOption } from "../src";
+import type { ExtractedResult, FontChunk, FontTransform, MinifyOption, SubsetOption } from "../src";
 import { createFont } from "../src/glyphs";
 import type { Font } from "../src/font/font";
 import { parseUnicodeRanges } from "../src/core";
-import { extract, scriptsFont } from "./setup";
+import { extract, scriptsFont, variableFont } from "./setup";
 import { readKernPairs } from "./ttf-utils";
 
 // Every character of the fixture: Common, Inherited, Latin, Greek, Cyrillic and private use
@@ -22,6 +22,8 @@ const UNSPLIT: SubsetOption = {
   formats: ["ttf", "woff2"],
 };
 const SPLIT: SubsetOption = { ...UNSPLIT, split: "scripts" };
+const removeGreek: FontTransform = (bytes, context) =>
+  context?.script === "greek" ? variableFont : bytes;
 
 const codePointsOf = (text: string): number[] =>
   [...text].map((char) => char.codePointAt(0) ?? 0).toSorted((a, b) => a - b);
@@ -186,6 +188,47 @@ describe("split: scripts with ligatures", () => {
     formats: ["ttf"],
     split: "scripts",
   };
+
+  it.each([
+    ["A", "لا", [["latin", "U+0041"]]],
+    [
+      "ΩД.",
+      "xy",
+      [
+        ["greek", "U+002E,U+03A9"],
+        ["cyrillic", "U+0414"],
+      ],
+    ],
+    [".", "لا", [["common", "U+002E"]]],
+    ["", "ل.ا", [["common", "U+002E"]]],
+    ["", "لا", []],
+    ["", "Á", [["latin", "U+0041,U+0301"]]],
+  ] as const)("assigns only mapped scripts for %j and %j", async (characters, text, expected) => {
+    const result = await extract(scriptsFont, { ...LIGATURES, characters, ligatures: [text] });
+    expect(chunksOf(result).map(({ script, unicodeRange }) => [script, unicodeRange])).toEqual(
+      expected,
+    );
+  });
+
+  it("skips excluded ligature letters but checks allowed ones after a transform", async () => {
+    const transform = vi.fn<FontTransform>(removeGreek);
+    const selection: SubsetOption = {
+      ...LIGATURES,
+      characters: "A",
+      ligatures: ["ΑΩ"],
+      donor: { input: scriptsFont, characters: "" },
+      transform,
+    };
+    const result = await extract(variableFont, selection);
+    expect(transform.mock.calls.map(([, context]) => context?.script)).toEqual([
+      undefined,
+      "latin",
+    ]);
+    expect(chunksOf(result).map(({ script }) => script)).toEqual(["latin"]);
+    await expect(
+      extract(variableFont, { ...selection, donor: { input: scriptsFont, characters: "ΑΩ" } }),
+    ).rejects.toThrow("lost U+391");
+  });
 
   it("should put the ligature in the chunk of its script and form it there", async () => {
     const chunks = chunksOf(await extract(scriptsFont, LIGATURES));
