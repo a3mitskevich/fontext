@@ -7,7 +7,7 @@ import {
   parseUnicodeRanges,
 } from "../glyphs";
 import type { OpenedFont } from "../font/font";
-import { isVariationSelector } from "../core";
+import { isVariationSelector, missingCodePoints } from "../core";
 import { singleGlyph } from "./ligature-check";
 import { missingCharactersWarning } from "./missing-characters";
 import { unpinnedAxesWarning } from "./instance";
@@ -137,8 +137,7 @@ async function buildSubset(
  * The chunks of a split by script. Only code points the source maps are split, so a unicode range
  * over scripts the font lacks gives no chunks for them.
  */
-async function planSplit(content: Buffer, selection: SubsetSelection): Promise<ChunkPlan[]> {
-  const source = await createFont(content);
+function planSplit(source: OpenedFont, selection: SubsetSelection): ChunkPlan[] {
   const mapped = new Set(source.codePoints);
   const codePoints = selection.codePoints.filter((codePoint) => mapped.has(codePoint));
   const chunks = planChunks({ ...selection, codePoints }, source);
@@ -153,15 +152,17 @@ async function planSplit(content: Buffer, selection: SubsetSelection): Promise<C
   }));
 }
 
-/** The warning about characters the source has no glyph for; the font is read only for some. */
+/** Only open a nominal font if neither merging nor splitting needed the source. */
 async function missingCharacters(
   source: SubsetSource,
   { characters, ignoreControls }: SubsetOption,
+  knownMissing?: number[],
 ): Promise<FontWarning | undefined> {
   if (!characters) {
     return undefined;
   }
-  const missing = await findMissingCodePoints(source.content, characters, { ignoreControls });
+  const missing =
+    knownMissing ?? (await findMissingCodePoints(source.content, characters, { ignoreControls }));
   return missingCharactersWarning(missing.filter((cp) => !source.excluded?.(cp)));
 }
 
@@ -186,7 +187,22 @@ async function prepareSubset(content: Buffer, option: SubsetOption, optimization
   const source: SubsetSource = opened
     ? await addDonor(primary, opened.font, withLigatures(points, ligatures), option, optimization)
     : primary;
-  return { source, selection };
+  return planSubset(source, selection, option);
+}
+
+/** Share the checked merge with the split and warning, keeping no font across a transform. */
+async function planSubset(
+  { mergedFont, ...source }: SubsetSource,
+  selection: SubsetSelection,
+  { split, characters, ignoreControls }: SubsetOption,
+) {
+  const font = mergedFont ?? (split ? await createFont(source.content) : undefined);
+  const plans = split && font ? planSplit(font, selection) : undefined;
+  const missing =
+    font && typeof characters === "string"
+      ? missingCodePoints(font, characters, ignoreControls)
+      : undefined;
+  return { source, selection, plans, missing };
 }
 
 export async function extractSubset(
@@ -194,14 +210,12 @@ export async function extractSubset(
   option: SubsetOption,
   optimization: Optimization,
 ): Promise<ExtractedResult> {
-  const { source, selection } = await prepareSubset(content, option, optimization);
-  // Planned first, so a ligature of two scripts rejects before anything is subset
-  const plans = option.split ? await planSplit(source.content, selection) : undefined;
+  const { source, selection, plans, missing } = await prepareSubset(content, option, optimization);
   const built = await buildSubset(source, selection, option, optimization);
   // Warnings about the whole selection go to the unsplit font only
   const warnings = [
     unpinnedAxesWarning(source.inputAxes, option.axes),
-    await missingCharacters(source, option),
+    await missingCharacters(source, option, missing),
     ...(source.mergeWarnings ?? []),
   ].filter((warning) => warning !== undefined);
   const result = { ...built.result, warnings: [...warnings, ...built.result.warnings] };
