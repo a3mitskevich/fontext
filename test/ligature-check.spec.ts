@@ -1,6 +1,7 @@
 import { FontIo, Ot } from "ot-builder";
-import { describe, expect, it } from "vitest";
-import type { SubsetOption } from "../src";
+import { describe, expect, it, test, vi } from "vitest";
+import { extract as extractLocal, type SubsetOption } from "../src";
+import * as subsetting from "../src/engines/hb-subset";
 import { openFont } from "../src/font/font";
 import { advance } from "./merge-shaping";
 import { extract, multiLookupFont, scriptsFont } from "./setup";
@@ -41,7 +42,7 @@ function heartFont(mode: "liga" | "ignored" | "format 14" | "variant with GSUB")
 }
 
 /** The ccmp step leaves an unencoded intermediate if liga is removed. */
-function chainedHeart(sameOutline = false): Buffer {
+function chainedHeart(mode: "different" | "identical" | "required" | "base only"): Buffer {
   const font = FontIo.readFont(FontIo.readSfntOtf(heartFont("liga")), Ot.ListGlyphStoreFactory);
   const gsub = font.gsub;
   const liga = gsub?.lookups[0];
@@ -49,7 +50,7 @@ function chainedHeart(sameOutline = false): Buffer {
   expect.assert(gsub && language && liga?.type === Ot.Gsub.LookupType.Ligature);
   const [base, selector] = liga.mapping[0].from;
   const intermediate = font.glyphs.decideOrder().at(6);
-  if (sameOutline) {
+  if (mode !== "different") {
     const target = liga.mapping[0].to;
     intermediate.geometry = target.geometry;
     const position = new Ot.Gpos.Single();
@@ -69,19 +70,91 @@ function chainedHeart(sameOutline = false): Buffer {
   gsub.lookups.unshift(single);
   gsub.features.unshift(feature);
   language.features.unshift(feature);
+  if (mode === "required" || mode === "base only") {
+    language.requiredFeature = language.features.pop() ?? null;
+    const direct = { from: [base, selector], to: liga.mapping[0].to };
+    liga.mapping = mode === "required" ? [...liga.mapping, direct] : [direct];
+  }
   return FontIo.writeSfntOtf(FontIo.writeFont(font));
 }
+
+const cases = (input: Buffer) =>
+  [
+    ["primary", input, options],
+    ["donor", multiLookupFont, { ...options, characters: "b", donor: { input } }],
+  ] as const;
+
+test("should share one verification pass across unencoded ligatures and skip it for text", async () => {
+  const font = FontIo.readFont(FontIo.readSfntOtf(multiLookupFont), Ot.ListGlyphStoreFactory);
+  expect.assert(font.cmap);
+  for (const cp of [0xe0_01, 0xe0_02, 0xe0_03, 0xe0_04]) {
+    font.cmap.unicode.delete(cp);
+  }
+  const subset = vi.spyOn(subsetting, "hbSubset");
+  try {
+    await extractLocal(scriptsFont, { ...options, ligatures: [], characters: "AV" });
+    expect(subset.mock.calls.map(([, input]) => input.flags)).toEqual([
+      subsetting.SubsetFlag.NO_HINTING | subsetting.SubsetFlag.NOTDEF_OUTLINE,
+    ]);
+    subset.mockClear();
+    await extractLocal(FontIo.writeSfntOtf(FontIo.writeFont(font)), {
+      ...options,
+      layoutFeatures: ["liga"],
+      ligatures: ["abc", "def", "ghi", "jkl"],
+    });
+    expect(subset).toHaveBeenCalledTimes(2);
+    const [[source, input], [verified, check]] = subset.mock.calls;
+    expect(verified).toBe(source);
+    expect.assert(input.flags);
+    expect(input.flags & subsetting.SubsetFlag.RETAIN_GIDS).toBe(0);
+    expect(check).toEqual({
+      ...input,
+      flags: input.flags | subsetting.SubsetFlag.RETAIN_GIDS,
+    });
+  } finally {
+    subset.mockRestore();
+  }
+});
 
 describe("requested ligatures with a variation selector", () => {
   const heart = heartFont("liga");
   const variant = heartFont("variant with GSUB");
-  const chain = chainedHeart();
-  const identical = chainedHeart(true);
+  const chain = chainedHeart("different");
+  const identical = chainedHeart("identical");
+  const required = chainedHeart("required");
+  const unchanged = chainedHeart("base only");
 
-  it.each([
-    ["primary", identical, options],
-    ["donor", multiLookupFont, { ...options, characters: "b", donor: { input: identical } }],
-  ] as const)(
+  it.each(cases(required))(
+    "should reject loss of a required %s substitution even if disabling liga keeps it",
+    async (_, input, request) => {
+      const source = await openFont(required);
+      expect(source.shape(text, ["-liga"])).toEqual(source.shape(text));
+      expect(advance(required, text)).toBe(550);
+      await expect(
+        extract(input, { ...request, layoutFeatures: ["ccmp", "kern"] }),
+      ).rejects.toThrow("Ligatures do not form");
+    },
+  );
+
+  it.each(cases(unchanged))(
+    "should accept an unchanged %s glyph even if disabling liga changes it",
+    async (_, input, request) => {
+      const source = await openFont(unchanged);
+      expect(source.shape(text, ["-liga"])).not.toEqual(source.shape(text));
+      expect(advance(unchanged, text)).toBe(600);
+      for (const preset of ["geometry", "outline-render"] as const) {
+        const { ttf } = await extract(input, {
+          ...request,
+          preset,
+          layoutFeatures: ["ccmp", "kern"],
+        });
+        expect.assert(ttf);
+        expect(advance(ttf, text)).toBe(600);
+      }
+    },
+  );
+
+  it.each(cases(identical))(
     "should distinguish the %s ligature from its identical intermediate",
     async (_, input, request) => {
       const font = await openFont(identical);
@@ -102,24 +175,24 @@ describe("requested ligatures with a variation selector", () => {
     },
   );
 
-  it.each([
-    ["primary", chain, options],
-    ["donor", multiLookupFont, { ...options, characters: "b", donor: { input: chain } }],
-  ] as const)("should reject a %s intermediate left by ccmp alone", async (_, input, request) => {
-    const source = await openFont(chain);
-    const [{ id }] = source.shape(text);
-    const [intermediate] = source.shape(text, ["-liga"]);
-    expect(source.stringsForGlyph(intermediate.id)).toEqual([]);
-    expect(source.svgPath(intermediate.id)).not.toBe(source.svgPath(id));
-    await expect(extract(input, { ...request, layoutFeatures: ["ccmp"] })).rejects.toThrow(
-      "GSUB feature(s) liga",
-    );
-    const { ttf } = await extract(input, { ...request, layoutFeatures: ["ccmp", "liga"] });
-    expect.assert(ttf);
-    const subset = await openFont(ttf);
-    const [glyph] = subset.shape(text);
-    expect(subset.svgPath(glyph.id)).toBe(source.svgPath(id));
-  });
+  it.each(cases(chain))(
+    "should reject a %s intermediate left by ccmp alone",
+    async (_, input, request) => {
+      const source = await openFont(chain);
+      const [{ id }] = source.shape(text);
+      const [intermediate] = source.shape(text, ["-liga"]);
+      expect(source.stringsForGlyph(intermediate.id)).toEqual([]);
+      expect(source.svgPath(intermediate.id)).not.toBe(source.svgPath(id));
+      await expect(extract(input, { ...request, layoutFeatures: ["ccmp"] })).rejects.toThrow(
+        "GSUB feature(s) liga",
+      );
+      const { ttf } = await extract(input, { ...request, layoutFeatures: ["ccmp", "liga"] });
+      expect.assert(ttf);
+      const subset = await openFont(ttf);
+      const [glyph] = subset.shape(text);
+      expect(subset.svgPath(glyph.id)).toBe(source.svgPath(id));
+    },
+  );
 
   it.each([
     ["primary", heart, heart, options],
