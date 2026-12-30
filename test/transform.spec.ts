@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import type { FontTransform, MinifyOption } from "../src";
+import type { FontTransform, MinifyOption, SubsetOption } from "../src";
 import { toSfnt } from "../src/font/container";
 import { sfntTable, withTable } from "../src/font/sfnt";
 import { decodeWoff2 } from "../src/woff2";
@@ -8,8 +8,10 @@ import {
   extract,
   importFontext,
   multiLookupFont,
+  scriptsFont,
   textFont,
   ttfOriginalFont,
+  variableFont,
   woff2OriginalFont,
 } from "./setup";
 import { withRecordPastEnd } from "./ttf-utils";
@@ -30,6 +32,11 @@ const ICON: MinifyOption = {
 
 /** A transform that adds a table holding the marker. */
 const addMarker: FontTransform = (ttf) => withTable(ttf, "TEST", MARKER);
+
+// In bounds for transform validation, but too short for the WOFF2 encoder.
+const breakLoca = (ttf: Uint8Array) => withTable(ttf, "loca", new Uint8Array(1));
+const replaceGreek: FontTransform = (ttf, context) =>
+  context?.script === "greek" ? breakLoca(variableFont) : ttf;
 
 type Result = Awaited<ReturnType<typeof extract>>;
 
@@ -95,6 +102,34 @@ describe("transform option", () => {
       transform: (font) => Promise.resolve(addMarker(font)),
     });
     await expect(markerOf(formatOf(result, "ttf"))).resolves.toStrictEqual(MARKER);
+  });
+
+  it("reports a lost mapping before a WOFF2 error in the same chunk", async () => {
+    await expect(
+      extract(multiLookupFont, {
+        engine: "subset",
+        fontName: "text",
+        characters: "bΩД",
+        donor: { input: scriptsFont, characters: "Ω" },
+        formats: ["ttf", "woff", "woff2"],
+        split: "scripts",
+        transform: replaceGreek,
+      }),
+    ).rejects.toThrow("lost U+3A9");
+  });
+
+  it("reports a lost ligature before a WOFF2 error when coverage is checked", async () => {
+    const option: SubsetOption = {
+      engine: "subset",
+      fontName: "text",
+      ligatures: ["fi"],
+      formats: ["woff2"],
+      transform: (ttf) => breakLoca(withTable(ttf, "GSUB", null)),
+    };
+    await expect(extract(scriptsFont, option)).rejects.toThrow("Malformed loca table");
+    await expect(extract(scriptsFont, { ...option, coverage: true })).rejects.toThrow(
+      'lost the requested ligature "fi"',
+    );
   });
 
   it.each(["subset", "convert"] as const)(
