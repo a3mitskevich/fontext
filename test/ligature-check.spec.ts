@@ -2,6 +2,7 @@ import { FontIo, Ot } from "ot-builder";
 import { describe, expect, it } from "vitest";
 import type { SubsetOption } from "../src";
 import { openFont } from "../src/font/font";
+import { advance } from "./merge-shaping";
 import { extract, multiLookupFont, scriptsFont } from "./setup";
 
 const HEART = 0x27_64;
@@ -40,7 +41,7 @@ function heartFont(mode: "liga" | "ignored" | "format 14" | "variant with GSUB")
 }
 
 /** The ccmp step leaves an unencoded intermediate if liga is removed. */
-function chainedHeart(): Buffer {
+function chainedHeart(sameOutline = false): Buffer {
   const font = FontIo.readFont(FontIo.readSfntOtf(heartFont("liga")), Ot.ListGlyphStoreFactory);
   const gsub = font.gsub;
   const liga = gsub?.lookups[0];
@@ -48,6 +49,19 @@ function chainedHeart(): Buffer {
   expect.assert(gsub && language && liga?.type === Ot.Gsub.LookupType.Ligature);
   const [base, selector] = liga.mapping[0].from;
   const intermediate = font.glyphs.decideOrder().at(6);
+  if (sameOutline) {
+    const target = liga.mapping[0].to;
+    intermediate.geometry = target.geometry;
+    const position = new Ot.Gpos.Single();
+    position.adjustments.set(target, { ...Ot.Gpos.ZeroAdjustment, dWidth: -50 });
+    const kern = { tag: "kern", lookups: [position] };
+    const lang = { requiredFeature: null, features: [kern] };
+    font.gpos = new Ot.Gpos.Table(
+      new Map([["DFLT", { defaultLanguage: lang, languages: new Map() }]]),
+      [kern],
+      [position],
+    );
+  }
   const single = new Ot.Gsub.Single();
   single.mapping.set(base, intermediate);
   liga.mapping = [{ from: [intermediate, selector], to: liga.mapping[0].to }];
@@ -62,6 +76,31 @@ describe("requested ligatures with a variation selector", () => {
   const heart = heartFont("liga");
   const variant = heartFont("variant with GSUB");
   const chain = chainedHeart();
+  const identical = chainedHeart(true);
+
+  it.each([
+    ["primary", identical, options],
+    ["donor", multiLookupFont, { ...options, characters: "b", donor: { input: identical } }],
+  ] as const)(
+    "should distinguish the %s ligature from its identical intermediate",
+    async (_, input, request) => {
+      const font = await openFont(identical);
+      const [target] = font.shape(text);
+      const [intermediate] = font.shape(text, ["-liga"]);
+      expect(font.svgPath(target.id)).toBe(font.svgPath(intermediate.id));
+      expect(font.advanceWidth(target.id)).toBe(font.advanceWidth(intermediate.id));
+      expect(advance(identical, text)).toBe(550);
+      const { ttf } = await extract(input, {
+        ...request,
+        layoutFeatures: ["ccmp", "liga", "kern"],
+      });
+      expect.assert(ttf);
+      expect(advance(ttf, text)).toBe(550);
+      await expect(
+        extract(input, { ...request, layoutFeatures: ["ccmp", "kern"] }),
+      ).rejects.toThrow("GSUB feature(s) liga");
+    },
+  );
 
   it.each([
     ["primary", chain, options],
