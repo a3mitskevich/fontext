@@ -1,4 +1,4 @@
-import { openFont } from "./font/font";
+import { openFont, type OpenedFont } from "./font/font";
 import { requiredSfntTable, sfntTable } from "./font/sfnt";
 import { glyphCount } from "./font/tables";
 import { toBuffer } from "./input";
@@ -24,7 +24,7 @@ export async function mergeWithDiagnostics(
   first: FontInput,
   second: FontInput,
   donor?: { readonly glyphNames: boolean; readonly codePoints: ReadonlySet<number> },
-): Promise<MergedFont> {
+): Promise<MergedFont & { mergedFont: OpenedFont }> {
   const primary = Buffer.from(toBuffer(first));
   const secondary = Buffer.from(toBuffer(second));
   assertMergeInput(primary, "first");
@@ -57,6 +57,7 @@ export async function mergeWithDiagnostics(
   if (countGlyphs(output) !== total) {
     throw new Error("Font merge changed the number of glyphs");
   }
-  checkMapping(firstFont, secondFont, offset, await openFont(output));
-  return merged;
+  const mergedFont = await openFont(output);
+  checkMapping(firstFont, secondFont, offset, mergedFont);
+  return { ...merged, mergedFont };
 }

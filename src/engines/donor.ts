@@ -14,6 +14,7 @@ import { loadSource, type OpenedInput, readInput, type SourceFont } from "./sour
 type Sequence = readonly [base: number, selector: number];
 
 export interface SubsetSource extends SourceFont {
+  readonly mergedFont?: OpenedFont;
   /** Requested characters known to be available before merging, including ligature inputs. */
   readonly available?: ReadonlySet<number>;
   readonly coverage?: CoverageReport;
@@ -286,13 +287,12 @@ async function mergeSelection(
   const dropKern = dropTables.includes("kern");
   const { base, warnings } = await preparePrimary(primary.content, primaryPoints, dropKern);
   const kernLimit = dropKern || !primary.inputTables.kern ? 0 : fallbackGlyphLimit(primary.content);
-  const { content, kernLoss } = await mergeWithDiagnostics(base, reduced, {
-    glyphNames,
-    codePoints: extra,
-  });
+  const options = { glyphNames, codePoints: extra };
+  const { content, kernLoss, mergedFont } = await mergeWithDiagnostics(base, reduced, options);
   return {
     ...primary,
     content,
+    mergedFont,
     kernLimit,
     donorGpos: !Object.hasOwn(primary.inputTables, "GPOS") && Boolean(sfntTable(content, "GPOS")),
     mergeWarnings: kernLoss ? kernLossWarnings(kernLoss) : warnings,
