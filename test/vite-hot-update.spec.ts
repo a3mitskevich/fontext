@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 import { createServer } from "vite";
@@ -29,9 +30,17 @@ test("refreshes virtual CSS only when the font or matching sources change", asyn
     cacheDir: "src",
   });
   const hot = hotUpdate(plugin);
+  const peer = fontext({
+    input: "font.ttf",
+    fontName: "peer",
+    moduleId: "virtual:peer.css",
+    scan: ["src/**/*"],
+    formats: ["ttf", "svg"],
+    cacheDir: "src/second",
+  });
   const server = await createServer({
     root,
-    plugins: [plugin],
+    plugins: [plugin, peer],
     configFile: false,
     logLevel: "silent",
     optimizeDeps: { noDiscovery: true },
@@ -64,11 +73,13 @@ test("refreshes virtual CSS only when the font or matching sources change", asyn
     await expect(update("other.js", "update")).resolves.toBeUndefined();
     await expect(update("other.js", "create")).resolves.toBeUndefined();
     const cache = "src/fontext-v1";
-    const [key] = fs.readdirSync(file(cache));
-    const entry = `${cache}/${key}`;
+    await environment.transformRequest("virtual:peer.css");
+    const [key] = fs.readdirSync(file("src/second/fontext-v1"));
+    const entry = `src/second/fontext-v1/${key}`;
+    const temp = `${entry}.${randomUUID()}.tmp`;
     await expect(update(entry, "create")).resolves.toBeUndefined();
-    fs.writeFileSync(file(`${entry}.tmp`), '"add"');
-    await expect(update(`${entry}.tmp`, "create")).resolves.toBeUndefined();
+    fs.writeFileSync(file(temp), '"add"');
+    await expect(update(temp, "create")).resolves.toBeUndefined();
     await expect(update("font.ttf", "update")).resolves.toEqual([css]);
 
     fs.writeFileSync(file("src/next.txt"), '"search"');
@@ -77,8 +88,8 @@ test("refreshes virtual CSS only when the font or matching sources change", asyn
     expect(second?.code).toContain(".icon-search");
     expect(second?.code).not.toContain(".icon-add");
     await expect(update(entry, "update")).resolves.toBeUndefined();
-    fs.unlinkSync(file(`${entry}.tmp`));
-    await expect(update(`${entry}.tmp`, "delete")).resolves.toBeUndefined();
+    fs.unlinkSync(file(temp));
+    await expect(update(temp, "delete")).resolves.toBeUndefined();
     fs.unlinkSync(file("src/initial.txt"));
     await expect(update("src/initial.txt", "delete")).resolves.toEqual([css]);
     const third = await load();

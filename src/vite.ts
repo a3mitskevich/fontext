@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Plugin } from "vite";
 import extract from "./extract";
-import { cachePaths } from "./cache-dir";
+import { cachePaths, isCacheFile } from "./cache-dir";
 import { generateAssets } from "./assets";
 import { scanFiles, sourceFiles } from "./scan-files";
 import type { IconOption } from "./types";
@@ -30,7 +30,6 @@ export function fontext({
   }
   const id = `\0${moduleId}`;
   let root: string;
-  let entries: string | undefined;
   let run = extract;
   let build = false;
   let font: string;
@@ -44,7 +43,6 @@ export function fontext({
       if (cacheDir !== undefined) {
         const paths = cachePaths(cacheDir, root);
         const { createFontCache } = await import("./cache");
-        entries = paths.entries;
         run = createFontCache(paths.parent).extract;
       }
       build = config.command === "build";
@@ -58,7 +56,7 @@ export function fontext({
       }
       this.addWatchFile(font);
       const content = await readFile(font);
-      const selection = scan ? await scanFiles(content, options, scan, root, entries) : undefined;
+      const selection = scan ? await scanFiles(content, options, scan, root) : undefined;
       sources = new Set(selection?.files.map((file) => path.resolve(file)));
       for (const file of sources) {
         this.addWatchFile(file);
@@ -89,10 +87,10 @@ export function fontext({
       }
       const changed = path.resolve(file);
       if (changed !== font && !sources.has(changed)) {
-        if (type !== "create" || !scan || path.dirname(changed) === entries) {
+        if (type !== "create" || !scan || isCacheFile(changed)) {
           return;
         }
-        const matches = await sourceFiles(scan, root, entries);
+        const matches = await sourceFiles(scan, root);
         if (!matches.some((match) => path.resolve(match) === changed)) {
           return;
         }
