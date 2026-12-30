@@ -1,5 +1,5 @@
 import type { Engine, ExtractedResult, FontChunk, Split } from "../types";
-import type { OpenedFont } from "../font/font";
+import type { Font } from "../font/font";
 import { COMMON_SCRIPT, groupByScript, scriptsOf, toUnicodeRange } from "../scripts";
 import type { SubsetSelection } from "./shared";
 
@@ -28,29 +28,41 @@ export interface ChunkPlan {
   readonly selection: SubsetSelection;
 }
 
-interface ScriptedLigature {
-  readonly text: string;
-  /** The script of its letters; "common" when all of them are Common or Inherited. */
-  readonly script: string;
-}
-
 const codePointsOf = (text: string): number[] => [...text].map((char) => char.codePointAt(0) ?? 0);
 
 /**
- * The script of a ligature's letters other than Common and Inherited ones ("_", digits). A
- * ligature of two scripts can't form in a split font: its letters are in different chunks, and a
- * browser draws each of them with the font of its own `unicode-range`.
+ * Assign a ligature to a script, or leave it unassigned if it has no mappings. A ligature of two
+ * scripts can't form in a split font because the browser draws its letters with different fonts.
  */
-function ligatureScript(text: string): string {
-  const scripts = [...new Set(scriptsOf(codePointsOf(text)))].filter(
-    (script) => script !== COMMON_SCRIPT,
-  );
+function planLigature(text: string, source?: Font) {
+  const points = codePointsOf(text);
+  const letterScripts = scriptsOf(points);
+  const scripts = [...new Set(letterScripts)].filter((script) => script !== COMMON_SCRIPT);
   if (scripts.length > 1) {
     throw new Error(
       `Ligature "${text}" mixes the scripts ${scripts.join(" and ")}, so split: "scripts" puts its letters in different fonts, where it can't form`,
     );
   }
-  return scripts[0] ?? COMMON_SCRIPT;
+  const script = scripts[0] ?? COMMON_SCRIPT;
+  if (
+    !source ||
+    points.some((cp, i) => letterScripts[i] === script && source.glyphForCodePoint(cp))
+  ) {
+    return { text, script, points };
+  }
+  // HarfBuzz can compose Á or map Greek varia to a common grave accent.
+  // A fallback such as U+2011 to U+2010 is visible only in the glyphs.
+  const mapped = source
+    .layoutGlyphs(text)
+    .flatMap((glyph) => (glyph === 0 ? [] : source.stringsForGlyph(glyph)))
+    .map((char) => Number(char.codePointAt(0)));
+  const actual = groupByScript(mapped);
+  const common = actual.get(COMMON_SCRIPT);
+  if (!actual.has(script)) {
+    return { text, script: common ? COMMON_SCRIPT : undefined, points };
+  }
+  // When Ά decomposes to Α and an acute, other chunks need the accent too.
+  return { text, script, points: common ? points.concat(common) : points };
 }
 
 /**
@@ -76,54 +88,34 @@ function orderedScripts(
  * ligatures made only of them, so a selection of one script gives the unsplit selection.
  * `codePoints` must be those the font maps. Ligature letters may still need normalization.
  */
-export function planChunks(selection: SubsetSelection, source?: OpenedFont): ChunkPlan[] {
+export function planChunks(selection: SubsetSelection, source?: Font): ChunkPlan[] {
   const ligatures = (selection.ligatures ?? [])
     .filter((text) => text.length > 0)
-    .map((text): ScriptedLigature => ({ text, script: ligatureScript(text) }));
+    .map((text) => planLigature(text, source));
   const groups = groupByScript(selection.codePoints);
-  const letters = groupByScript(ligatures.flatMap(({ text }) => codePointsOf(text)));
+  const letters = groupByScript(ligatures.flatMap(({ points }) => points));
   const common = groups.get(COMMON_SCRIPT) ?? [];
   const commonLetters = letters.get(COMMON_SCRIPT) ?? [];
 
   // Shared punctuation alone must not give an absent script a chunk or the primary range.
-  function hasMappings(script: string): boolean {
-    if (groups.has(script)) {
-      return true;
-    }
-    const points = letters.get(script);
-    if (!points) {
-      return false;
-    }
-    if (!source || points.some((cp) => source.glyphForCodePoint(cp))) {
-      return true;
-    }
-    // A + acute can select Á even if neither literal character has a mapping.
-    return ligatures.some((ligature) => {
-      if (ligature.script !== script) {
-        return false;
-      }
-      const { inputs } = source.traceLigature(ligature.text);
-      const mapped = [...inputs].filter((cp) => source.glyphForCodePoint(cp));
-      return scriptsOf(mapped).includes(script);
-    });
-  }
-
+  const hasMappings = (script: string) =>
+    groups.has(script) || ligatures.some((ligature) => ligature.script === script);
   const scripts = orderedScripts(groups, letters).filter((script) => hasMappings(script));
   if (scripts.length === 0 && hasMappings(COMMON_SCRIPT)) {
     scripts.push(COMMON_SCRIPT);
   }
 
   return scripts.map((script) => {
-    const chunkLigatures = ligatures
-      .filter((ligature) => ligature.script === script || ligature.script === COMMON_SCRIPT)
-      .map(({ text }) => text);
+    const chunkLigatures = ligatures.filter(
+      (ligature) => ligature.script === script || ligature.script === COMMON_SCRIPT,
+    );
     // Letters of the chunk's own ligatures stay ligature letters, kept without layout closure
-    const ownLetters = new Set(chunkLigatures.flatMap((text) => codePointsOf(text)));
+    const ownLetters = new Set(chunkLigatures.flatMap(({ points }) => points));
     const own = script === COMMON_SCRIPT ? [] : (groups.get(script) ?? []);
     const codePoints = [
       ...new Set([...own, ...common, ...commonLetters.filter((cp) => !ownLetters.has(cp))]),
     ];
-    return { script, selection: { codePoints, ligatures: chunkLigatures } };
+    return { script, selection: { codePoints, ligatures: chunkLigatures.map(({ text }) => text) } };
   });
 }
 

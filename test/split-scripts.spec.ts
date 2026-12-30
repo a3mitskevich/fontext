@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi } from "vitest";
 import * as hb from "harfbuzzjs";
 import type { ExtractedResult, FontChunk, FontTransform, MinifyOption, SubsetOption } from "../src";
 import { createFont } from "../src/glyphs";
 import type { Font } from "../src/font/font";
 import { parseUnicodeRanges } from "../src/core";
-import { extract, scriptsFont, variableFont } from "./setup";
+import { extract, importFontext, scriptsFont, variableFont } from "./setup";
 import { readKernPairs } from "./ttf-utils";
 
 // Every character of the fixture: Common, Inherited, Latin, Greek, Cyrillic and private use
@@ -228,6 +229,41 @@ describe("split: scripts with ligatures", () => {
     await expect(
       extract(variableFont, { ...selection, donor: { input: scriptsFont, characters: "ΑΩ" } }),
     ).rejects.toThrow("lost U+391");
+  });
+
+  it.each([
+    ["IBMPlexSans", "\u1fef", "", "U+0060"],
+    ["IBMPlexSans", "\u1fef", " ", "U+0020,U+0060"],
+    ["JetBrainsMono", "\u2011", "", "U+2010"],
+  ])("keeps the common glyph of %s %j with %j in CSS", async (name, text, characters, range) => {
+    const font = readFileSync(new URL(`../assets/corpus/${name}-Regular.ttf`, import.meta.url));
+    const result = await extract(font, { ...LIGATURES, characters, ligatures: [text] });
+    expect(result.chunks).toMatchObject([{ script: "common", unicodeRange: range }]);
+    expect(chunksOf(result)[0].codePoints).toEqual(cmapOf(ttfOf(result)));
+    const { generateAssets } = await importFontext();
+    const css = generateAssets(result, { fontName: "Test", engine: "subset", css: true });
+    expect(css["Test.css"]).toContain(`unicode-range: ${range};`);
+  });
+
+  it("shares the mapped grave accent even when Greek already has a chunk", async () => {
+    const font = readFileSync(new URL("../assets/corpus/IBMPlexSans-Regular.ttf", import.meta.url));
+    const result = await extract(font, { ...LIGATURES, characters: "AΩ", ligatures: ["\u1fef"] });
+    expect(chunksOf(result).map(({ script, unicodeRange }) => [script, unicodeRange])).toEqual([
+      ["latin", "U+0041,U+0060"],
+      ["greek", "U+03A9,U+2126"],
+    ]);
+    for (const chunk of chunksOf(result)) {
+      expect(cmapOf(ttfOf(chunk))).toContain(0x60);
+    }
+  });
+
+  it("shares the inherited mark when a ligature decomposes into a letter and an accent", async () => {
+    const result = await extract(scriptsFont, { ...LIGATURES, characters: "A", ligatures: ["Ά"] });
+    expect(chunksOf(result).map(({ script, unicodeRange }) => [script, unicodeRange])).toEqual([
+      ["latin", "U+0041,U+0301"],
+      ["greek", "U+0391"],
+    ]);
+    expect(chunksOf(result)[1].codePoints).toEqual(codePointsOf("Α\u0301"));
   });
 
   it("should put the ligature in the chunk of its script and form it there", async () => {
