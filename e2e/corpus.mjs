@@ -43,6 +43,12 @@ export function corpusCases(sample) {
   const OPERATORS = "x != y => z";
   return [
     ...NFD_CASES,
+    ...[
+      ["plex", "IBM Plex Sans"],
+      ["mono", "JetBrains Mono"],
+      ["noto", "Noto Sans Devanagari"],
+      ["sil", "Scheherazade New"],
+    ].map(([source, family]) => corpus(`${source}-space`, `${family}: space only`, source, " ")),
     corpus("source-sans", "Source Sans 3: CFF ligature", "adobe", "office", {
       desubroutinize: true,
     }),
