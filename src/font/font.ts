@@ -161,10 +161,7 @@ function traceLayout(
 }
 
 /** Characters mapped to each glyph, in ascending code point order. */
-function reverseCmap(
-  codePoints: readonly number[],
-  glyphOf: (codePoint: number) => number | undefined,
-): Map<number, string[]> {
+function reverseCmap(codePoints: readonly number[], glyphOf: Font["glyphForCodePoint"]) {
   const strings = new Map<number, string[]>();
   for (const codePoint of codePoints) {
     const glyph = glyphOf(codePoint);
@@ -239,8 +236,8 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
   const codePoints = collectCodePoints(face, font);
   // HarfBuzz can return out-of-range values for a malformed format 10 cmap. Keep the
   // String.fromCodePoint error at open time in that case. The code points are sorted.
-  let strings =
-    (codePoints.at(-1) ?? 0) > 0x10_ff_ff ? reverseCmap(codePoints, glyphForCodePoint) : undefined;
+  let reverse =
+    (codePoints.at(-1) ?? 0) > 0x10_ff_ff ? reverseCmap(codePoints, glyphForCodePoint) : codePoints;
   const vmtxAdvance = vmtxAdvances(tableOf(face, "vhea"), tableOf(face, "vmtx"));
   const os2 = tableOf(face, "OS/2");
   const hhea = tableOf(face, "hhea");
@@ -261,8 +258,11 @@ export async function openFont(sfnt: Uint8Array): Promise<OpenedFont> {
     glyphForCodePoint,
     variationGlyph: (base, selector) => font.variationGlyph(base, selector),
     stringsForGlyph(glyph) {
-      strings ??= reverseCmap(codePoints, glyphForCodePoint);
-      return strings.get(glyph) ?? [];
+      // A detached lookup only needs the map once it has been built.
+      if (Array.isArray(reverse)) {
+        reverse = reverseCmap(reverse, glyphForCodePoint);
+      }
+      return reverse.get(glyph) ?? [];
     },
     shape(text, features = []) {
       const buffer = new hb.Buffer();

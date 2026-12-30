@@ -30,10 +30,15 @@ describe("browser entry point", () => {
         const hyphen = font.glyphForCodePoint(0x2d);
         expect.assert(hyphen);
         lookup.mockClear();
-        expect(font.stringsForGlyph(hyphen)).toEqual(["-", "\u00ad"]);
         expect(font.stringsForGlyph(0)).toEqual([]);
+        const { stringsForGlyph } = font;
+        expect(stringsForGlyph(hyphen)).toEqual(["-", "\u00ad"]);
         expect(font.stringsForGlyph(hyphen)).toEqual(["-", "\u00ad"]);
         expect(lookup).toHaveBeenCalledTimes(font.codePoints.length);
+
+        const other = await createFont(textFont);
+        expect(other.stringsForGlyph(hyphen)).toEqual(["-", "\u00ad"]);
+        expect(lookup).toHaveBeenCalledTimes(2 * font.codePoints.length);
       } finally {
         lookup.mockRestore();
       }
