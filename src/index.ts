@@ -17,6 +17,7 @@ export {
   type TransformContext,
   type FontWarning,
   type OptimizationReport,
+  type CoverageReport,
   type TablesReport,
   type TableSizes,
   type AxesReport,
