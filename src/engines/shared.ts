@@ -5,6 +5,7 @@ import type { FontTransform, FontWarning, Formats } from "../types";
 import { toSfnt } from "../font/container";
 import { applySafariFix } from "../safari";
 import { openFont } from "../font/font";
+import { hasSelector } from "../font/selectors";
 import { omitEmptyGpos } from "../font/gpos";
 import { sfntTable } from "../font/sfnt";
 import type { Optimization } from "../optimization";
@@ -60,6 +61,8 @@ export async function encodeFromTtf(
 export interface SubsetTtf {
   ttf: Buffer;
   warnings: FontWarning[];
+  /** One visible glyph in the prepared source, with the offsets of selectors it ignored. */
+  selectorLigatures?: ReadonlyMap<string, ReadonlySet<number>>;
 }
 
 /** What a subset keeps. */
@@ -144,6 +147,7 @@ async function subsetSfnt(
   source: Uint8Array,
   selection: SubsetSelection,
   output: SubsetOutput,
+  selectorLigatures?: Map<string, ReadonlySet<number>>,
 ): Promise<Uint8Array> {
   const { codePoints } = selection;
   const ligatures = selection.ligatures?.filter((text) => text.length > 0) ?? [];
@@ -167,6 +171,14 @@ async function subsetSfnt(
     input.dropTables?.includes("GDEF")
   ) {
     await assertLigaturesKept(font, subset, ligatures, source, input);
+  }
+  // Use the already open source after donor selection. Keep no font alive across a transform.
+  if (selectorLigatures) {
+    for (const text of ligatures) {
+      if (hasSelector(text) && font.singleVisibleGlyph(text)) {
+        selectorLigatures.set(text, font.unusedSelectors(text));
+      }
+    }
   }
   return subset;
 }
@@ -194,6 +206,10 @@ export async function subsetToTtf(
 ): Promise<SubsetTtf> {
   const source = await toSfnt(content, decodeWoff2);
   const output = subsetOutputOf(optimization, isPinnedInstance(source, axes));
+  const selectorLigatures =
+    transform && selection.ligatures?.some(hasSelector)
+      ? new Map<string, ReadonlySet<number>>()
+      : undefined;
   const subset = keepSourceTables(
     source,
     keepsGlyphIds(optimization.keepTables, source)
@@ -203,7 +219,7 @@ export async function subsetToTtf(
           glyphs: "*",
           flags: (output.flags ?? 0) | SubsetFlag.RETAIN_GIDS,
         })
-      : await subsetSfnt(source, selection, output),
+      : await subsetSfnt(source, selection, output, selectorLigatures),
     optimization.keepTables,
     optimization.dropTables,
   );
@@ -219,5 +235,6 @@ export async function subsetToTtf(
   return {
     ttf: await applyTransform(patched, transform, script === undefined ? undefined : { script }),
     warnings,
+    selectorLigatures,
   };
 }

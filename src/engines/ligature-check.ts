@@ -1,4 +1,5 @@
-import { type Font, openFont } from "../font/font";
+import { type OpenedFont as Font, openFont } from "../font/font";
+import { hasSelector } from "../font/selectors";
 import { sfntTable } from "../font/sfnt";
 import { hbSubset, SubsetFlag, type SubsetInput } from "./hb-subset";
 
@@ -11,7 +12,14 @@ const quoted = (texts: readonly string[]): string =>
   texts.map((text) => JSON.stringify(text)).join(", ");
 
 /** The glyph when shaping gives exactly one glyph other than .notdef. */
-function singleGlyph(font: Font, text: string, features?: readonly string[]): number | undefined {
+export function singleGlyph(
+  font: Font,
+  text: string,
+  features?: readonly string[],
+): number | undefined {
+  if (hasSelector(text)) {
+    return font.singleVisibleGlyph(text, features);
+  }
   const [first, second] = font.shape(text, features);
   return first?.id && !second ? first.id : undefined;
 }
