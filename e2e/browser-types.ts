@@ -74,6 +74,7 @@ export interface MergeCase extends NamedCase {
 
 export interface KerningCase extends NamedCase {
   kind: "kerning";
+  profile?: "rubik";
   fonts: Record<string, string>;
 }
 

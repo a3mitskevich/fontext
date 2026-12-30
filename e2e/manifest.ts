@@ -1,6 +1,7 @@
 import type {
   BrowserCase,
   BrowserCall,
+  KerningCase,
   MergeCase,
   Sample,
   CheckResult,
@@ -9,7 +10,7 @@ import type {
 } from "./browser-types";
 export type * from "./browser-types";
 
-const kerningFonts = [
+const syntheticFonts = [
   "source",
   "merged",
   "subset",
@@ -21,20 +22,54 @@ const kerningFonts = [
 ];
 const directions = ["inherit", "ltr", "rtl"] as const;
 const modes = ["normal", "none", "auto"] as const;
-export const kerningTexts = ["AV", "VA", "A\u0301V", "בא", "אב", "دا", "اد"];
-export const kerningRows = [1000, 40, 16].flatMap((size) =>
-  directions.flatMap((direction) =>
-    modes.flatMap((kerning) =>
-      kerningFonts.map((font) => ({
-        name: `${font} ${size}px ${direction} ${kerning}`,
-        font,
-        size,
-        direction,
-        kerning,
-      })),
+const kerningTexts = ["AV", "VA", "A\u0301V", "בא", "אב", "دا", "اد"];
+
+// Only measure text covered by the font. A fallback face could hide a lost pair.
+const rubik = ["AV", "AW", "בל", "לב"];
+const plex = ["To", "oT", "T\u0301o", "ГА"];
+const combined = [...rubik, ...plex];
+export const realKerningTexts = {
+  rubikBoth: rubik,
+  rubikKern: rubik,
+  rubikGPOS: rubik,
+  rubikNeither: rubik,
+  plexGPOS: plex,
+  plexNoGPOS: plex,
+  fromKernMerge: combined,
+  fromKernSubset: combined,
+  mergeOnlyKern: combined,
+  mergeOnlyGPOS: combined,
+  mergeNeither: combined,
+  subsetNeither: combined,
+  fromGPOSMerge: combined,
+  fromGPOSSubset: combined,
+  fromBothMerge: combined,
+  fromBothSubset: combined,
+  fromBothNoDonor: rubik,
+};
+
+function rows(fonts: Record<string, string[]>) {
+  return [1000, 40, 16].flatMap((size) =>
+    directions.flatMap((direction) =>
+      modes.flatMap((kerning) =>
+        Object.entries(fonts).map(([font, texts]) => ({
+          name: `${font} ${size}px ${direction} ${kerning}`,
+          texts,
+          font,
+          size,
+          direction,
+          kerning,
+        })),
+      ),
     ),
-  ),
-);
+  );
+}
+
+const kerningRows = rows(Object.fromEntries(syntheticFonts.map((font) => [font, kerningTexts])));
+const realRows = rows(realKerningTexts);
+export const kerningRowsFor = (item: KerningCase) =>
+  item.profile === "rubik" ? realRows : kerningRows;
+const textsByCheck = new Map([...kerningRows, ...realRows].map(({ name, texts }) => [name, texts]));
 
 /** One selection rule for generation, both runners and the manual page. */
 export function selectCases(cases: BrowserCase[], requested: string[] = []): BrowserCase[] {
@@ -48,7 +83,8 @@ export function selectCases(cases: BrowserCase[], requested: string[] = []): Bro
   }
   for (const item of cases) {
     if (item.kind === "kerning") {
-      const paths = kerningFonts.map((label) => item.fonts?.[label]);
+      const labels = item.profile === "rubik" ? Object.keys(realKerningTexts) : syntheticFonts;
+      const paths = labels.map((label) => item.fonts?.[label]);
       if (
         paths.some((path) => typeof path !== "string" || !path) ||
         new Set(paths).size !== paths.length
@@ -122,7 +158,8 @@ export function complete(item: BrowserCase, checks: CheckResult[]): boolean {
   }
   if (item.kind === "kerning") {
     return (
-      names(kerningRows.map((row) => row.name)) && checks.every((check) => Boolean(check.kerning))
+      names(kerningRowsFor(item).map((row) => row.name)) &&
+      checks.every((check) => Boolean(check.kerning))
     );
   }
   const expected: string[] = [];
@@ -224,17 +261,19 @@ export function reportCheck({
   const result: CheckResult = { name: safe(name), passed, detail: safe(detail) };
   if (kerning) {
     const { observedDirection, observedKerning, widths } = kerning;
+    const texts = textsByCheck.get(name);
     if (
       (observedDirection !== null && !directions.includes(observedDirection)) ||
       (observedKerning !== null && !modes.includes(observedKerning)) ||
-      !kerningTexts.every((text) => Number.isFinite(widths?.[text]) && widths[text] > 0)
+      !texts ||
+      !texts.every((text) => Number.isFinite(widths?.[text]) && widths[text] > 0)
     ) {
       throw new Error("Page returned an invalid kerning measurement");
     }
     result.kerning = {
       observedDirection,
       observedKerning,
-      widths: Object.fromEntries(kerningTexts.map((text) => [text, widths[text]])),
+      widths: Object.fromEntries(texts.map((text) => [text, widths[text]])),
     };
   }
   if (measurement) {

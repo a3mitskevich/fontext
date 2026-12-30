@@ -1,6 +1,7 @@
 import { FontIo } from "ot-builder";
-import { extract, mergeFonts } from "../dist/index.js";
+import { extract, findMissingCodePoints, mergeFonts } from "../dist/index.js";
 import { sparseCmap, withGposKern, withPairValues, withRtlPairs } from "../test/merge-fixtures.ts";
+import { realKerningTexts } from "./manifest.ts";
 
 async function subset(primary, selection) {
   const result = await extract(primary, {
@@ -20,6 +21,93 @@ function withoutTables(bytes, ...tags) {
     }
   }
   return FontIo.writeSfntOtf(font);
+}
+
+async function realKerning(asset, add) {
+  const rubikBoth = asset("corpus/Rubik-Kerning.ttf");
+  const rubikKern = withoutTables(rubikBoth, "GPOS");
+  const rubikGPOS = withoutTables(rubikBoth, "kern");
+  const plexGPOS = asset("corpus/IBMPlexSans-Regular.ttf");
+  const primary = "AVWבל";
+  const withDonor = (input) =>
+    subset(input, { characters: `${primary}T\u0301oГА`, donor: { input: plexGPOS } });
+  const fromKernMerge = await mergeFonts(rubikKern, plexGPOS);
+  const fromKernSubset = await withDonor(rubikKern);
+  const fonts = {
+    rubikBoth,
+    rubikKern,
+    rubikGPOS,
+    rubikNeither: withoutTables(rubikBoth, "kern", "GPOS"),
+    plexGPOS,
+    plexNoGPOS: withoutTables(plexGPOS, "GPOS"),
+    fromKernMerge,
+    fromKernSubset,
+    mergeOnlyKern: withoutTables(fromKernMerge, "GPOS"),
+    mergeOnlyGPOS: withoutTables(fromKernMerge, "kern"),
+    mergeNeither: withoutTables(fromKernMerge, "kern", "GPOS"),
+    subsetNeither: withoutTables(fromKernSubset, "GPOS"),
+    fromGPOSMerge: await mergeFonts(rubikGPOS, plexGPOS),
+    fromGPOSSubset: await withDonor(rubikGPOS),
+    fromBothMerge: await mergeFonts(rubikBoth, plexGPOS),
+    fromBothSubset: await withDonor(rubikBoth),
+    fromBothNoDonor: await subset(rubikBoth, { characters: primary }),
+  };
+  for (const [label, texts] of Object.entries(realKerningTexts)) {
+    const missing = await findMissingCodePoints(fonts[label], texts.join(""));
+    if (missing.length > 0) {
+      throw new Error(`${label} lacks kerning sample code points: ${missing.join(", ")}`);
+    }
+  }
+
+  const legacy = ["fromKernMerge", "fromKernSubset"];
+  const modern = ["fromGPOSMerge", "fromGPOSSubset"];
+  const both = ["fromBothMerge", "fromBothSubset"];
+  const positioned = [...legacy, ...modern, ...both, "mergeOnlyGPOS"];
+  const plain = ["mergeNeither", "subsetNeither"];
+  // Both sources use 1000 units per em. See test/corpus.spec.ts for the table values.
+  const paths = add(
+    "merge-real-kerning",
+    "Rubik and IBM Plex Sans kerning with isolated tables and a donor",
+    fonts,
+    [
+      { text: "AW", expected: 1438, fonts: ["rubikKern", "mergeOnlyKern"] },
+      { text: "AV", expected: "rubikKern", fonts: ["mergeOnlyKern"] },
+      ...[
+        ["AW", 1438, 1472],
+        ["AV", 1280, 1327],
+      ].flatMap(([text, expected, unkerned]) => [
+        { text, expected, fonts: ["rubikBoth", "rubikGPOS", ...positioned, "fromBothNoDonor"] },
+        { text, expected: unkerned, fonts: ["rubikNeither", ...plain] },
+      ]),
+      // Subsetting Rubik with both tables can lose the Hebrew pair. Track it in the diagnostic.
+      ...[
+        ["בל", 1043],
+        ["לב", 1077],
+      ].flatMap(([text, expected]) => [
+        { text, expected, fonts: ["mergeOnlyGPOS"] },
+        { text, expected: "rubikKern", fonts: [...legacy, "mergeOnlyKern"] },
+        { text, expected: "rubikGPOS", fonts: modern },
+        { text, expected: "rubikBoth", fonts: ["fromBothMerge"] },
+        { text, expected: 1077, fonts: ["rubikNeither", ...plain] },
+      ]),
+      ...[
+        ["To", 1067, 1132],
+        ["oT", 1062, 1132],
+        ["T\u0301o", 1067, 1132],
+        ["ГА", 1057, 1140],
+      ].flatMap(([text, expected, unkerned]) => [
+        { text, expected, fonts: ["plexGPOS", ...positioned] },
+        { text, expected: unkerned, fonts: ["plexNoGPOS", "mergeOnlyKern", ...plain] },
+      ]),
+    ],
+  );
+  return {
+    kind: "kerning",
+    profile: "rubik",
+    id: "merge-real-diagnostics",
+    title: "Rubik and IBM Plex Sans kerning diagnostics by table and direction",
+    fonts: paths,
+  };
 }
 
 /** Expected advances at 1000px, either fixed or measured with the named source in this browser. */
@@ -87,6 +175,9 @@ export async function buildMergeCases(asset, writeFont) {
       subsetNoGPOS: control("subsetNoGPOS", rtlSubset, "GPOS"),
     },
   });
+
+  const real = await realKerning(asset, add);
+  cases.push(real);
 
   const mixed = withPairValues(scripts, "mixed");
   add(

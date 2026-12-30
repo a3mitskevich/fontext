@@ -1,10 +1,4 @@
-import {
-  kerningRows,
-  kerningTexts,
-  mergeSamples,
-  type KerningCase,
-  type MergeCase,
-} from "../manifest";
+import { kerningRowsFor, mergeSamples, type KerningCase, type MergeCase } from "../manifest";
 import type { Check } from "./checks";
 import { fetchBytes, loadFace } from "./fetch";
 
@@ -32,7 +26,7 @@ export async function runMergeCase(item: MergeCase | KerningCase): Promise<Check
     // Detect support before assigning an expando on older browsers.
     const hasDirection = "direction" in context;
     const hasKerning = "fontKerning" in context;
-    return kerningRows.map(({ name, font, size, direction, kerning }) => {
+    return kerningRowsFor(item).map(({ name, font, size, direction, kerning, texts }) => {
       if (hasDirection) {
         context.direction = direction;
       }
@@ -41,7 +35,7 @@ export async function runMergeCase(item: MergeCase | KerningCase): Promise<Check
         context.fontKerning = kerning;
       }
       const widths = Object.fromEntries(
-        kerningTexts.map((text) => [text, context.measureText(text).width]),
+        texts.map((text) => [text, context.measureText(text).width]),
       );
       if (Object.values(widths).some((width) => !Number.isFinite(width) || width <= 0)) {
         return { name, passed: false, detail: "Expected positive, finite text widths" };
@@ -49,7 +43,7 @@ export async function runMergeCase(item: MergeCase | KerningCase): Promise<Check
       return {
         name,
         passed: true,
-        detail: kerningTexts.map((text) => `${text} ${widths[text]}px`).join(", "),
+        detail: texts.map((text) => `${text} ${widths[text]}px`).join(", "),
         kerning: {
           observedDirection: hasDirection ? context.direction : null,
           observedKerning: hasKerning ? context.fontKerning : null,
