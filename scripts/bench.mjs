@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { findPackageJSON } from "node:module";
+import { createRequire } from "node:module";
 import { cpus, release, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { checkResults, fingerprint, MiB, modes } from "./bench-report.mjs";
 
@@ -48,7 +48,10 @@ const scenarios = {
 const files = new Set(
   Object.values(scenarios).flatMap(({ file, donor }) => (donor ? [file, donor] : [file])),
 );
-const manifest = readJson(findPackageJSON("fontext", import.meta.url));
+const require = createRequire(import.meta.resolve("fontext"));
+const manifest = require("fontext/package.json");
+// HarfBuzz exports the Wasm files in dist but not its package.json.
+const hbDist = dirname(require.resolve("harfbuzzjs/dist/harfbuzz-subset.wasm"));
 const report = {
   schema: 1,
   baseline: baseline && { revision: baseline.revision, date: baseline.date },
@@ -62,12 +65,12 @@ const report = {
     node: process.version,
     v8: process.versions.v8,
   },
-  versions: Object.fromEntries(
-    ["fontext", "harfbuzzjs", "ot-builder", "wawoff2"].map((name) => [
-      name,
-      readJson(findPackageJSON(name, import.meta.url)).version,
-    ]),
-  ),
+  versions: {
+    fontext: manifest.version,
+    harfbuzzjs: readJson(join(hbDist, "../package.json")).version,
+    "ot-builder": require("ot-builder/package.json").version,
+    wawoff2: require("wawoff2/package.json").version,
+  },
   cache: Object.hasOwn(manifest.exports, "./cache") ? "available" : "unavailable",
   inputs: {
     scenarios,
