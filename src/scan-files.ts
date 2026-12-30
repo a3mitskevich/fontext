@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { glob } from "tinyglobby";
+import { convertPathToPattern, glob } from "tinyglobby";
 import type { IconOption } from "./types";
 import { scanIcons } from "./scan";
 
-export async function sourceFiles(patterns: string[], cwd: string) {
+export async function sourceFiles(patterns: string[], cwd: string, exclude?: string) {
   if (
     !Array.isArray(patterns) ||
     patterns.length === 0 ||
@@ -11,10 +11,14 @@ export async function sourceFiles(patterns: string[], cwd: string) {
   ) {
     throw new TypeError("scan must be a non-empty array of file patterns");
   }
+  const ignore = ["**/node_modules/**", "**/.git/**"];
+  if (exclude) {
+    ignore.push(`${convertPathToPattern(exclude)}/**`);
+  }
   const files = await glob(patterns, {
     cwd,
     absolute: true,
-    ignore: ["**/node_modules/**", "**/.git/**"],
+    ignore,
     followSymbolicLinks: false,
   });
   return files.toSorted();
@@ -26,8 +30,9 @@ export async function scanFiles(
   option: IconOption,
   patterns: string[],
   cwd: string,
+  exclude?: string,
 ) {
-  const files = await sourceFiles(patterns, cwd);
+  const files = await sourceFiles(patterns, cwd, exclude);
   const texts = await Promise.all(files.map((file) => readFile(file, "utf8")));
   const found = await scanIcons(input, texts);
   const ligatures = [...new Set([...(option.ligatures ?? []), ...found.ligatures])];

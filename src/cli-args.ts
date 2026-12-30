@@ -39,6 +39,8 @@ export function parseFlags(args: string[]) {
       "rename-style": { type: "string" },
       split: { type: "string" },
       "dry-run": { type: "boolean", default: false },
+      "cache-dir": { type: "string" },
+      cache: { type: "boolean" },
       silent: { type: "boolean", short: "s", default: false },
       json: { type: "boolean", short: "j", default: false },
       watch: { type: "boolean", default: false },

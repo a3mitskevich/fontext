@@ -1,0 +1,106 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { multiLookupFont, scriptsFont, ttfOriginalFont } from "./setup";
+
+const cli = path.resolve(import.meta.dirname, "../dist/cli.js");
+let cwd: string;
+const file = (name: string) => path.join(cwd, name);
+const args = ["-i", "font.ttf", "--engine", "subset", "-n", "Pair", "-c", "AΩ", "-f", "woff2"];
+const run = (flags: string[], nodeFlags: string[] = []) =>
+  execFileSync(process.execPath, [...nodeFlags, cli, "--json", ...flags], {
+    cwd,
+    encoding: "utf8",
+  });
+
+beforeEach(() => {
+  cwd = fs.mkdtempSync(path.join(os.tmpdir(), "fontext-cli-cache-"));
+  fs.writeFileSync(file("font.ttf"), scriptsFont);
+});
+
+afterEach(() => {
+  fs.rmSync(cwd, { recursive: true, force: true });
+});
+
+test("documents the opt-in flags and cleanup in --help", () => {
+  const help = run(["--help"]);
+  expect(help).toContain("--cache ");
+  expect(help).toContain("--cache-dir <dir>");
+  expect(help).toContain("--no-cache");
+  expect(help).toContain("cacheDir");
+  expect(help).toContain("fontext-v1");
+});
+
+test("reuses another process's result without running HarfBuzz or WOFF2 and recreates outputs", () => {
+  const ordinary = run(args);
+  expect(fs.readdirSync(cwd).toSorted()).toEqual(["Pair.woff2", "font.ttf"]);
+  const expected = fs.readFileSync(file("Pair.woff2"));
+  expect(run([...args, "--cache"])).toEqual(ordinary);
+  fs.renameSync(file("font.ttf"), file("renamed.ttf"));
+  fs.unlinkSync(file("Pair.woff2"));
+  const renamed = ["-i", "renamed.ttf", ...args.slice(2), "--cache-dir", ".cache"];
+  expect(run(renamed, ["--import=data:text/javascript,globalThis.WebAssembly=undefined"])).toEqual(
+    ordinary,
+  );
+  expect(fs.readFileSync(file("Pair.woff2"))).toStrictEqual(expected);
+  fs.writeFileSync(file("renamed.ttf"), multiLookupFont);
+  expect(run(renamed)).not.toEqual(ordinary);
+  expect(fs.readFileSync(file("Pair.woff2"))).not.toStrictEqual(expected);
+  expect(fs.readdirSync(file(".cache/fontext-v1"))).toHaveLength(2);
+});
+
+test("shares the chosen directory across batch jobs and bypasses it for dry runs and --no-cache", () => {
+  const config = {
+    input: "font.ttf",
+    engine: "subset",
+    formats: ["ttf"],
+    cacheDir: "shared",
+    batch: [
+      { fontName: "latin", characters: "A" },
+      { fontName: "greek", characters: "Ω" },
+    ],
+  };
+  fs.writeFileSync(file(".fontextrc.json"), JSON.stringify(config));
+  const preview = run(["--dry-run"]);
+  expect(fs.existsSync(file("latin.ttf"))).toBe(false);
+  expect(fs.existsSync(file("shared"))).toBe(false);
+  expect(run(["--no-cache"])).toEqual(preview);
+  expect(fs.existsSync(file("shared"))).toBe(false);
+  expect(run(["--cache-dir", "custom"])).toEqual(preview);
+  expect(fs.readdirSync(file("custom/fontext-v1"))).toHaveLength(2);
+  expect(run([])).toEqual(preview);
+  expect(fs.readdirSync(file("shared/fontext-v1"))).toHaveLength(2);
+});
+
+test("rescans each batch job and regenerates assets on a hit", () => {
+  fs.writeFileSync(file("icons.ttf"), ttfOriginalFont);
+  fs.writeFileSync(
+    file(".fontextrc.json"),
+    JSON.stringify({
+      input: "icons.ttf",
+      formats: ["ttf"],
+      css: true,
+      cacheDir: "src",
+      batch: [
+        { fontName: "all", scan: ["src/**/*"] },
+        { fontName: "fixed", ligatures: ["search"] },
+      ],
+    }),
+  );
+  fs.mkdirSync(file("src"));
+  fs.writeFileSync(file("src/view.html"), '"home"');
+  const initial = run([]);
+  fs.unlinkSync(file("all.css"));
+  fs.writeFileSync(file("src/view.html"), '<i class="icon-home"></i>');
+  expect(run(["--cache"])).toEqual(initial);
+  expect(fs.readFileSync(file("all.css"), "utf8")).toContain(".icon-home");
+  expect(fs.readdirSync(file("src/fontext-v1"))).toHaveLength(2);
+  fs.writeFileSync(file("src/view.html"), '"add"');
+  expect(run([])).not.toEqual(initial);
+  const css = fs.readFileSync(file("all.css"), "utf8");
+  expect(css).toContain(".icon-add");
+  expect(css).not.toContain(".icon-home");
+  expect(fs.readdirSync(file("src/fontext-v1"))).toHaveLength(3);
+});

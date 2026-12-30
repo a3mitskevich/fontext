@@ -3,10 +3,14 @@ import path from "node:path";
 import os from "node:os";
 import { createServer } from "vite";
 import { expect, test } from "vitest";
-import { fontext } from "../src/vite";
+import type * as pluginApi from "../src/vite";
 import { ttfOriginalFont } from "./setup";
 
-function hotUpdate(plugin: ReturnType<typeof fontext>) {
+const DIST = "../dist/vite.js";
+const loadPlugin = (): Promise<typeof pluginApi> =>
+  process.env.TEST_TARGET === "dist" ? import(DIST) : import("../src/vite");
+
+function hotUpdate(plugin: ReturnType<typeof pluginApi.fontext>) {
   const hot = plugin.hotUpdate;
   if (typeof hot !== "function") {
     throw new TypeError("Missing hotUpdate hook");
@@ -15,9 +19,15 @@ function hotUpdate(plugin: ReturnType<typeof fontext>) {
 }
 
 test("refreshes virtual CSS only when the font or matching sources change", async () => {
+  const { fontext } = await loadPlugin();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fontext-dev-"));
   const file = (name: string) => path.join(root, name);
-  const plugin = fontext({ input: "font.ttf", fontName: "icons", scan: ["*.txt"] });
+  const plugin = fontext({
+    input: "font.ttf",
+    fontName: "icons",
+    scan: ["src/**/*"],
+    cacheDir: "src",
+  });
   const hot = hotUpdate(plugin);
   const server = await createServer({
     root,
@@ -43,7 +53,8 @@ test("refreshes virtual CSS only when the font or matching sources change", asyn
       );
     const load = () => environment.transformRequest("virtual:fontext.css");
     fs.writeFileSync(file("font.ttf"), ttfOriginalFont);
-    fs.writeFileSync(file("initial.txt"), '"home"');
+    fs.mkdirSync(file("src"));
+    fs.writeFileSync(file("src/initial.txt"), '"home"');
     await expect(update("font.ttf", "update")).resolves.toBeUndefined();
     const first = await load();
     expect(first?.code).toContain(".icon-home");
@@ -52,17 +63,32 @@ test("refreshes virtual CSS only when the font or matching sources change", asyn
     expect(css).toBeDefined();
     await expect(update("other.js", "update")).resolves.toBeUndefined();
     await expect(update("other.js", "create")).resolves.toBeUndefined();
+    const cache = "src/fontext-v1";
+    const [key] = fs.readdirSync(file(cache));
+    const entry = `${cache}/${key}`;
+    await expect(update(entry, "create")).resolves.toBeUndefined();
+    fs.writeFileSync(file(`${entry}.tmp`), '"add"');
+    await expect(update(`${entry}.tmp`, "create")).resolves.toBeUndefined();
     await expect(update("font.ttf", "update")).resolves.toEqual([css]);
 
-    fs.writeFileSync(file("next.txt"), '"search"');
-    await expect(update("next.txt", "create")).resolves.toEqual([css]);
+    fs.writeFileSync(file("src/next.txt"), '"search"');
+    await expect(update("src/next.txt", "create")).resolves.toEqual([css]);
     const second = await load();
     expect(second?.code).toContain(".icon-search");
-    fs.unlinkSync(file("initial.txt"));
-    await expect(update("initial.txt", "delete")).resolves.toEqual([css]);
+    expect(second?.code).not.toContain(".icon-add");
+    await expect(update(entry, "update")).resolves.toBeUndefined();
+    fs.unlinkSync(file(`${entry}.tmp`));
+    await expect(update(`${entry}.tmp`, "delete")).resolves.toBeUndefined();
+    fs.unlinkSync(file("src/initial.txt"));
+    await expect(update("src/initial.txt", "delete")).resolves.toEqual([css]);
     const third = await load();
     expect(third?.code).not.toContain(".icon-home");
     expect(third?.code).toContain(".icon-search");
+    fs.writeFileSync(file("src/next.txt"), '"home"');
+    await expect(update("src/next.txt", "update")).resolves.toEqual([css]);
+    const restored = await load();
+    expect(restored?.code).toEqual(first?.code);
+    expect(fs.readdirSync(file(cache))).toHaveLength(3);
   } finally {
     await server.close();
     fs.rmSync(root, { recursive: true });
