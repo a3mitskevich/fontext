@@ -45,3 +45,35 @@ test("loads HarfBuzz lazily and keeps concurrent transforms in their own request
   expect(request.getStore()).toBeUndefined();
   expect(loads).toEqual([expectedContext]);
 });
+
+test("loads HarfBuzz in the caller context without Node builtin support", async () => {
+  const previousLoads = loads.length;
+  const nodeProcess = process;
+  vi.resetModules();
+  vi.doMock(import("harfbuzzjs"), (importOriginal) => {
+    loads.push(request.getStore());
+    return importOriginal();
+  });
+  vi.stubGlobal("process", {
+    ...nodeProcess,
+    versions: { ...nodeProcess.versions, node: "22.14.0" },
+    getBuiltinModule: null,
+  });
+
+  try {
+    const { loadHarfBuzz } = await import("../src/font/harfbuzz");
+    expect(loads).toHaveLength(previousLoads);
+
+    const outcome = await request.run("fallback", async () => ({
+      harfBuzz: await loadHarfBuzz(),
+      context: request.getStore(),
+    }));
+    expect(outcome.harfBuzz).toHaveProperty("Blob");
+    expect(outcome.context).toBe("fallback");
+    expect(loads.slice(previousLoads)).toHaveLength(1);
+  } finally {
+    vi.doUnmock("harfbuzzjs");
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});
