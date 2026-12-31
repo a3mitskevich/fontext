@@ -1,6 +1,6 @@
 {
   "name": "fontext",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Extract icon glyphs, subset and convert fonts, and combine TrueType fonts with Node.js.",
   "keywords": [
     "font",
