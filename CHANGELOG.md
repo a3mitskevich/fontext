@@ -4,6 +4,52 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.3.0](https://github.com/a3mitskevich/fontext/compare/fontext-v2.2.0...fontext-v2.3.0) (2026-12-31)
+
+
+### Features
+
+* **cache:** reuse font operations on disk across Node processes ([45ab474](https://github.com/a3mitskevich/fontext/commit/45ab474362f3e222603729c41f04fb686ce68789))
+* **subset:** add a geometry preset for static outlines ([9ea286d](https://github.com/a3mitskevich/fontext/commit/9ea286df5ec94dd1948ac112db3d805165658030))
+* **subset:** limit donor characters and report input coverage ([4b43340](https://github.com/a3mitskevich/fontext/commit/4b4334073cfa31ee6abbe226a8826e1a91ace328))
+
+
+### Bug Fixes
+
+* **bench:** resolve installed package versions on Node 22.13 ([54fdb09](https://github.com/a3mitskevich/fontext/commit/54fdb09ab2ea4c9d65c5beb44a2f6c803d94be9d))
+* **cache:** normalize string keys and release async request contexts ([1b1a3d3](https://github.com/a3mitskevich/fontext/commit/1b1a3d3911700d50666ca49a741eda70f6c938ab))
+* **font:** avoid retaining HarfBuzz table blobs in WASM ([d6464f9](https://github.com/a3mitskevich/fontext/commit/d6464f924bb2887738c40fc9c7407ae2594ae6bb))
+* **font:** limit HarfBuzz memory growth during repeated reads ([67e6ca3](https://github.com/a3mitskevich/fontext/commit/67e6ca3e361a4b50199442c7eaba98d9486fef6f))
+* **font:** reject unsupported WOFF flavors before opening the font ([9748b2f](https://github.com/a3mitskevich/fontext/commit/9748b2fb1eed8239f95598c471400a96fb9f599e))
+* **font:** release request contexts after lazy HarfBuzz loading ([bf91480](https://github.com/a3mitskevich/fontext/commit/bf91480240806c499c4feb39673e29ff2853aa46))
+* **scan:** keep cache writes out of source selection and Vite HMR ([c28df68](https://github.com/a3mitskevich/fontext/commit/c28df685d361cbb05a00984007150dbb06fb4a9b))
+* **subset:** bound Hebrew fallback kerning to the primary font ([4690e28](https://github.com/a3mitskevich/fontext/commit/4690e282a2b3de87d2569194bb929553896489fb))
+* **subset:** check requested ligatures when dropping GDEF ([5aec550](https://github.com/a3mitskevich/fontext/commit/5aec5508c8c61bacc75f65fd90bab0dedc95bb55))
+* **subset:** clarify geometry options and diagnose dropped GDEF ([9a5b1cd](https://github.com/a3mitskevich/fontext/commit/9a5b1cda0aee61a07e77512b45ddccfd5f1de44e))
+* **subset:** detect ligature loss when shaping hides a selector ([bcbc9f7](https://github.com/a3mitskevich/fontext/commit/bcbc9f7e9ebe018bef5f62f69accce85145b68cd))
+* **subset:** detect unencoded intermediate glyphs left by partial layout ([99efe53](https://github.com/a3mitskevich/fontext/commit/99efe53c03d3adf00c6698a8cf6325bb226005fc))
+* **subset:** distinguish lookalike glyphs after layout filtering ([8107c8c](https://github.com/a3mitskevich/fontext/commit/8107c8c4e34432c9b94c56f2d63a79e1c336636c))
+* **subset:** keep common glyphs reached through ligature layout ([7ce514e](https://github.com/a3mitskevich/fontext/commit/7ce514e2b8f945486effad210dd37de5371f4069))
+* **subset:** keep Hebrew fallback pairs when GPOS lacks a Hebrew script ([3cdbcd9](https://github.com/a3mitskevich/fontext/commit/3cdbcd96fc4c7842b0044d43b5f5e466348e2e82))
+* **subset:** keep partial compositions with excluded marks ([928cb4b](https://github.com/a3mitskevich/fontext/commit/928cb4bfdba863f42d1ecb1ee8816704a8f0c00e))
+* **subset:** omit script chunks with no mapped ligature letters ([5348a27](https://github.com/a3mitskevich/fontext/commit/5348a27bcf99cff0b5ae70782d0086fa12584c59))
+* **subset:** preserve alternate ligatures under donor restrictions ([3e699a8](https://github.com/a3mitskevich/fontext/commit/3e699a802031bb8c53c708327f6df2f526b0fbf6))
+* **subset:** retain partial compositions across missing marks ([ea2c035](https://github.com/a3mitskevich/fontext/commit/ea2c035fb7ebf0c5a53d10bc48009930011a13c0))
+* **subset:** track selector consumption across transforms and script splits ([baca233](https://github.com/a3mitskevich/fontext/commit/baca233ee00d35cf8a638afd664dec13f8882e93))
+* **subset:** verify filtered ligatures with original glyph IDs ([89586b7](https://github.com/a3mitskevich/fontext/commit/89586b785786bace91a34d7131d4031cc5ad802f))
+* **woff2:** preserve empty outlines and validate the table directory ([1c7bfcc](https://github.com/a3mitskevich/fontext/commit/1c7bfcc39b102fb9286ba92e2eaf04a0704c4938))
+* **woff2:** release completed codec results and load WebAssembly on demand ([de0b259](https://github.com/a3mitskevich/fontext/commit/de0b259f941a09efff4feebb7b1b340903f3567c))
+
+
+### Performance Improvements
+
+* **font:** build the reverse cmap on first glyph lookup ([aa7aa6c](https://github.com/a3mitskevich/fontext/commit/aa7aa6c76f042a2d624492057339dc74c19b8fe5))
+* **font:** release code points from detached reverse lookups ([78492be](https://github.com/a3mitskevich/fontext/commit/78492bef8a1080afdeab47b569f46dfd0a0860c0))
+* isolate font preparation and defer the TrueType merge implementation ([2fc7981](https://github.com/a3mitskevich/fontext/commit/2fc79818e057102fb1f73f06c038fea35af98f35))
+* **subset:** check transformed glyphs before encoding each result ([d654234](https://github.com/a3mitskevich/fontext/commit/d654234a72bff0beabe7c6da900dde8ad162b716))
+* **subset:** reuse opened fonts and classify each donor gap once ([6609e5f](https://github.com/a3mitskevich/fontext/commit/6609e5f6aadda84841bd3a68158597df3d9823bb))
+* **subset:** reuse the checked merge for splits and warnings ([4ce7764](https://github.com/a3mitskevich/fontext/commit/4ce77641bce2b77a751986e57c244dd8b245d15c))
+
 ## [2.2.0](https://github.com/a3mitskevich/fontext/compare/fontext-v2.1.0...fontext-v2.2.0) (2026-12-28)
 
 
