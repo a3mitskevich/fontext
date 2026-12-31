@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { multiLookupFont, scriptsFont, ttfOriginalFont } from "./setup";
 
@@ -9,10 +10,11 @@ const cli = path.resolve(import.meta.dirname, "../dist/cli.js");
 let cwd: string;
 const file = (name: string) => path.join(cwd, name);
 const args = ["-i", "font.ttf", "--engine", "subset", "-n", "Pair", "-c", "AΩ", "-f", "woff2"];
-const run = (flags: string[], nodeFlags: string[] = []) =>
+const run = (flags: string[], nodeFlags: string[] = [], env: NodeJS.ProcessEnv = process.env) =>
   execFileSync(process.execPath, [...nodeFlags, cli, "--json", ...flags], {
     cwd,
     encoding: "utf8",
+    env,
   });
 
 beforeEach(() => {
@@ -24,13 +26,25 @@ afterEach(() => {
   fs.rmSync(cwd, { recursive: true, force: true });
 });
 
-test("documents the opt-in flags and cleanup in --help", () => {
-  const help = run(["--help"]);
-  expect(help).toContain("--cache ");
-  expect(help).toContain("--cache-dir <dir>");
-  expect(help).toContain("--no-cache");
-  expect(help).toContain("cacheDir");
-  expect(help).toContain("fontext-v1");
+const expectCacheHelp = (help: string) => {
+  const plainHelp = stripVTControlCharacters(help);
+  expect(plainHelp).toContain("--cache ");
+  expect(plainHelp).toContain("--cache-dir <dir>");
+  expect(plainHelp).toContain("--no-cache");
+  expect(plainHelp).toContain("cacheDir");
+  expect(plainHelp).toContain("fontext-v1");
+};
+
+test("documents the opt-in flags and cleanup in colored --help", () => {
+  const help = run(["--help"], [], { ...process.env, FORCE_COLOR: "1", NO_COLOR: "" });
+  expect(stripVTControlCharacters(help)).not.toBe(help);
+  expectCacheHelp(help);
+});
+
+test("documents the opt-in flags and cleanup in plain --help", () => {
+  const help = run(["--help"], [], { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" });
+  expect(stripVTControlCharacters(help)).toBe(help);
+  expectCacheHelp(help);
 });
 
 test("reuses another process's result without running HarfBuzz or WOFF2 and recreates outputs", () => {
